@@ -57,7 +57,7 @@ py -3.11 -m venv .venv
 瀏覽器開 `http://127.0.0.1:8770`。第一次試跑建議先降 effort 省時間與訂閱額度：
 
 ```powershell
-cd C:pp\sa; $env:SA_EFFORT="low"; .\start.bat
+cd C:\app\sa; $env:SA_EFFORT="low"; .\start.bat
 ```
 
 ## 使用
@@ -69,7 +69,7 @@ cd C:pp\sa; $env:SA_EFFORT="low"; .\start.bat
 5. 問題單預覽：核可產 v1 docx，或填意見重新產生。
 6. 任一 checkpoint 可「從這裡重跑」；節點失敗時按「重跑失敗的節點」。
 
-產出在 `<專案目錄>\docs\saun-N\`。
+產出在 `<專案目錄>\docs\sa\run-N\`。
 
 ## 設定
 
@@ -79,7 +79,7 @@ LangSmith 追蹤預設關閉（不設 `LANGCHAIN_TRACING_V2`），資料不送�
 ## 測試
 
 ```powershell
-cd C:pp\sa; .\.venv\Scripts\python -m pytest -q --tb=short
+cd C:\app\sa; .\.venv\Scripts\python -m pytest -q --tb=short
 ```
 
 pytest 暫存目錄設在專案內 `.pytest_tmp`（`pytest.ini`），避開本機 `%TEMP%\pytest-of-*` 權限損壞的目錄。
