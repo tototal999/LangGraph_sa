@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SA Assistant</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#d9dde3; --text:#1d232b; --muted:#667085; --accent:#3b5bdb; --err:#c92a2a; --warn:#b7791f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Microsoft JhengHei", system-ui, sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  header { padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); font-weight:600; }
+  main { display:grid; grid-template-columns: 280px 1fr; gap:16px; padding:16px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:14px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; margin:8px 0 4px; color:var(--muted); }
+  input, select, textarea { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:4px; font:inherit; }
+  textarea { min-height:70px; }
+  button { padding:6px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:4px; cursor:pointer; font:inherit; margin-top:8px; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .proj { padding:8px; border-radius:4px; cursor:pointer; border:1px solid transparent; }
+  .proj:hover { background:var(--bg); }
+  .proj.active { border-color:var(--accent); }
+  .muted { color:var(--muted); font-size:12px; }
+  .err { color:var(--err); white-space:pre-wrap; }
+  .warn { color:var(--warn); }
+  pre { background:var(--bg); padding:10px; border-radius:4px; overflow:auto; max-height:420px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { border-bottom:1px solid var(--line); padding:5px 6px; text-align:left; font-size:13px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row input[type=checkbox] { width:auto; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>SA Assistant — system-analysis Discovery（M1）</header>
+<main>
+  <div>
+    <section>
+      <h2>專案</h2>
+      <div id="projects" class="muted">載入中…</div>
+    </section>
+    <section>
+      <h2>新增分析</h2>
+      <label>名稱</label><input id="np-name">
+      <label>專案目錄（需已存在；產出寫到 docs/sa/）</label><input id="np-ws" placeholder="例：C:\sa_test\QA01">
+      <label>專案代號（intent/&lt;代號&gt;.md）</label><input id="np-code">
+      <label>來源檔（每行一個完整路徑，pptx／docx／xlsx）</label><textarea id="np-files"></textarea>
+      <button onclick="createProject()">建立並開始</button>
+      <div id="np-err" class="err"></div>
+    </section>
+  </div>
+  <div id="detail"><section class="muted">選擇左側專案</section></div>
+</main>
+<script>
+let current = null, timer = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opt });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
+
+async function loadProjects() {
+  const ps = await api("/api/projects");
+  $("projects").innerHTML = ps.length ? ps.map((p) => `
+    <div class="proj ${p.id === current ? "active" : ""}" onclick="select('${p.id}')">
+      <div>${esc(p.name)} <span class="muted">${esc(p.code)}</span></div>
+      <div class="muted">${p.running ? "執行中" : (p.next.length ? "等待：" + p.next.join(",") : "結束")}</div>
+    </div>`).join("") : "尚無專案";
+}
+
+async function createProject() {
+  $("np-err").textContent = "";
+  try {
+    const { id } = await api("/api/projects", { method: "POST", body: JSON.stringify({
+      name: $("np-name").value, workspace: $("np-ws").value, code: $("np-code").value,
+      files: $("np-files").value.split("\n") }) });
+    await select(id);
+  } catch (e) { $("np-err").textContent = e.message; }
+}
+
+async function select(id) { current = id; await refresh(); }
+
+async function refresh() {
+  clearTimeout(timer);
+  await loadProjects();
+  if (!current) return;
+  const s = await api(`/api/projects/${current}`);
+  const hist = await api(`/api/projects/${current}/history`);
+  $("detail").innerHTML = statusHtml(s) + interruptHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
+  if (s.run.running) timer = setTimeout(refresh, 2000);
+}
+
+function statusHtml(s) {
+  const r = s.run;
+  let h = `<section><h2>狀態</h2>`;
+  h += r.running ? `<div>執行中，最近完成節點：${esc(r.node || "—")}</div>` : `<div>${s.next.length ? "等待：" + s.next.join(",") : "流程結束"}</div>`;
+  if (s.batch[1]) h += `<div class="muted">五分類批次：${s.batch[0] ?? 0} / ${s.batch[1]}</div>`;
+  if (s.run_dir) h += `<div class="muted">輸出目錄：${esc(s.run_dir)}</div>`;
+  if (s.ended_without_discovery) h += `<div>已判定不跑 Discovery，流程結束。</div>`;
+  if (r.error) h += `<div class="err">錯誤：${esc(r.error)}</div><button onclick="post('retry')">重跑失敗的節點</button>`;
+  if (s.warnings.length) h += `<details><summary class="warn">警告 ${s.warnings.length} 筆</summary><pre>${esc(s.warnings.join("\n"))}</pre></details>`;
+  if (s.db_log.length) h += `<details><summary>DB 查證 ${s.db_log.length} 筆</summary><pre>${esc(JSON.stringify(s.db_log, null, 1))}</pre></details>`;
+  return h + `</section>`;
+}
+
+function interruptHtml(s) {
+  const v = s.interrupt;
+  if (!v || s.run.running) return "";
+  if (v.step === "entry_gate") {
+    const today = new Date().toISOString().slice(0, 10);
+    return `<section><h2>入口 Gate</h2>
+      <pre>${esc(v.source_change_check)}\n${v.sources.map((x) => `- ${x.file}（${x.reason}）`).join("\n")}</pre>
+      <div class="muted">以上來源自上次以來未變更，須人工確認。intent：${esc(v.intent_path)}</div>
+      ${v.error ? `<div class="err">${esc(v.error.join("\n"))}</div>` : ""}
+      <label>確認人（具名確認以上來源為分析基準）</label><input id="g-who">
+      <label>確認日期</label><input id="g-date" value="${today}">
+      <label>DB 查證環境（中途不得更換）</label>
+      <select id="g-env"><option value="">請選擇</option><option value="prod">PROD</option><option value="test">TEST</option></select>
+      <div class="row"><input type="checkbox" id="g-p0"><label for="g-p0">intent 的 P0 已全部答完</label></div>
+      <button onclick="resume({confirmer:$('g-who').value, date:$('g-date').value, env:$('g-env').value, intent_p0_answered:$('g-p0').checked})">確認，開始</button>
+    </section>`;
+  }
+  if (v.step === "skim_review") {
+    return `<section><h2>第零輪 skim 結果</h2>
+      <div>建議：<b>${v.run_discovery ? "跑 Discovery" : "不跑 Discovery"}</b></div>
+      <div>命中規則：${esc(v.hit_rules.join("；") || "無")}</div>
+      <div>需讀 ebs-context：${v.need_ebs_context ? "是" : "否"}</div>
+      ${v.material_problem ? `<div class="err">材料問題：${esc(v.material_problem)}</div>` : ""}
+      <div class="muted">page-index：${esc(v.page_index)}</div>
+      <button onclick="resume({proceed:true})">繼續第一輪五分類</button>
+      <button class="secondary" onclick="resume({proceed:false})">不跑，結束</button>
+    </section>`;
+  }
+  if (v.step === "questions_review") {
+    return `<section><h2>問題單預覽（${v.count} 題）</h2>
+      <pre>${esc(v.questions_md)}</pre>
+      <button onclick="resume({approve:true})">核可，產生 v1 docx</button>
+      <label>修改意見（重新產生題目）</label><textarea id="q-fb"></textarea>
+      <button class="secondary" onclick="resume({approve:false, feedback:$('q-fb').value})">依意見重新產生</button>
+    </section>`;
+  }
+  return `<section><pre>${esc(JSON.stringify(v, null, 1))}</pre></section>`;
+}
+
+function resultHtml(s) {
+  const r = s.result;
+  if (!r) return "";
+  let h = `<section><h2>產出</h2>`;
+  if (r.docx) h += r.docx.path ? `<div>問題單：${esc(r.docx.path)}</div>` : `<div class="err">docx 產生失敗：</div><pre>${esc(r.docx.output)}</pre>`;
+  h += `<div>validate-evidence.js：exit ${r.validator.code}（${esc(r.validator.meaning)}）</div><pre>${esc(r.validator.output)}</pre>`;
+  return h + `</section>`;
+}
+
+function historyHtml(hist, running) {
+  return `<section><h2>Checkpoint（新 → 舊）</h2><table>
+    <tr><th>時間</th><th>下一步</th><th>批次</th><th></th></tr>
+    ${hist.map((h) => `<tr><td class="muted">${esc(h.created_at.slice(0, 19))}</td><td>${esc(h.next.join(",") || "（結束）")}</td>
+      <td>${h.batch_idx ?? ""}</td>
+      <td>${h.next.length && !running ? `<button class="secondary" onclick="rerun('${h.checkpoint_id}')">從這裡重跑</button>` : ""}</td></tr>`).join("")}
+  </table></section>`;
+}
+
+async function resume(value) { try { await api(`/api/projects/${current}/resume`, { method: "POST", body: JSON.stringify({ value }) }); } catch (e) { alert(e.message); } refresh(); }
+async function post(action) { try { await api(`/api/projects/${current}/${action}`, { method: "POST" }); } catch (e) { alert(e.message); } refresh(); }
+async function rerun(checkpoint_id) {
+  if (!confirm("從這個 checkpoint 重跑？之後的節點會重新呼叫 Claude。")) return;
+  try { await api(`/api/projects/${current}/rerun`, { method: "POST", body: JSON.stringify({ checkpoint_id }) }); } catch (e) { alert(e.message); }
+  refresh();
+}
+loadProjects();
+</script>
+</body>
+</html>
