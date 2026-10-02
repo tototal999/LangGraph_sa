@@ -7,144 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
-<style>
-  /* 版面：左欄專案清單＋新增表單，右欄依 9 節點流程條呈現目前狀態；離線時字型退回微軟正黑體
-     配色沿用 C:\auto_to_excel_MA\webapp\static\theme.css 的 SUNON_STYLE（單一淺色主題，與該工具一致） */
-  :root {
-    --bg: #f5f5f5; --surface: #ffffff; --sunken: #f5f9ec; --line: rgba(90,130,20,.22);
-    --fg: #212529; --muted: #6c757d;
-    --accent: #84C100; --accent-fg: #1e2a10; --accent-ink: #4f7a0f; --accent-soft: #eef6dc;
-    --header-bg: #84C100; --header-text: #1e2a10;
-    --input-border: rgba(90,130,20,.30); --input-border-hover: rgba(90,130,20,.60);
-    --ok: #5a9e18; --ok-soft: #eef6e2; --warn: #e65100; --warn-soft: #fff1e6; --err: #c62828; --err-soft: #fdecea;
-    --font-body: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
-    --font-mono: "JetBrains Mono", Consolas, "Microsoft JhengHei", monospace;
-    --radius: 8px;
-    color-scheme: light;
-  }
-
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.6 var(--font-body); background: var(--bg); color: var(--fg); }
-  code, pre, .mono { font-family: var(--font-mono); font-size: 12.5px; }
-
-  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
-    padding: 14px 24px; background: var(--header-bg); color: var(--header-text); }
-  header h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: .01em; }
-  header .sub { color: var(--header-text); opacity: .75; font-size: 13px; }
-
-  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
-  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px;
-    display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  h2 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--muted); }
-  h2 .count { font-weight: 500; letter-spacing: 0; }
-
-  /* 表單 */
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  label { font-size: 12.5px; color: var(--muted); }
-  input, select, textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--input-border); border-radius: 6px;
-    font: inherit; background: var(--surface); color: var(--fg); }
-  input::placeholder, textarea::placeholder { color: var(--muted); opacity: .7; }
-  input:hover, select:hover, textarea:hover { border-color: var(--input-border-hover); }
-  input:focus, select:focus, textarea:focus { background: var(--sunken); }
-  textarea { min-height: 84px; resize: vertical; font-family: var(--font-mono); font-size: 12.5px; }
-  input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, .proj:focus-visible {
-    outline: 2px solid var(--accent-ink); outline-offset: 1px; }
-  .check { display: flex; gap: 8px; align-items: center; }
-  .check input { width: auto; margin: 0; }
-  .check label { color: var(--fg); font-size: 14px; }
-
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  button { padding: 7px 14px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
-    border-radius: 6px; cursor: pointer; font: inherit; font-weight: 500; }
-  button:hover { filter: brightness(1.08); }
-  button.secondary { background: transparent; color: var(--accent-ink); border-color: var(--accent-ink); }
-  button.secondary:hover { background: var(--accent-soft); filter: none; }
-  button.small { padding: 3px 10px; font-size: 12.5px; }
-  button.danger { background: transparent; border-color: var(--err); color: var(--err); }
-  button.danger:hover { background: var(--err-soft); filter: none; }
-  .push { margin-left: auto; }
-  button:disabled { opacity: .5; cursor: default; }
-
-  /* 專案清單 */
-  #projects { display: flex; flex-direction: column; gap: 4px; }
-  .proj { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: center;
-    padding: 8px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
-  .proj:hover { background: var(--sunken); }
-  .proj.active { background: var(--accent-soft); border-color: var(--accent-ink); }
-  .proj .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .proj .meta { grid-column: 2; font-size: 12px; color: var(--muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-  .dot.run { background: var(--accent-ink); animation: pulse 1.2s ease-in-out infinite; }
-  .dot.wait { background: var(--warn); }
-  .dot.done { background: var(--ok); }
-  @keyframes pulse { 50% { opacity: .35; } }
-
-  /* 狀態 */
-  .status-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
-    font-size: 12.5px; font-weight: 500; background: var(--sunken); color: var(--muted); }
-  .pill.run { background: var(--accent-soft); color: var(--accent-ink); }
-  .pill.wait { background: var(--warn-soft); color: var(--warn); }
-  .pill.err { background: var(--err-soft); color: var(--err); }
-  .pill.done { background: var(--ok-soft); color: var(--ok); }
-
-  .flow { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; margin: 0; list-style: none; }
-  .flow li { font-family: var(--font-mono); font-size: 11.5px; padding: 3px 8px; border-radius: 4px;
-    background: var(--sunken); color: var(--muted); border: 1px solid transparent; }
-  .flow li.done { color: var(--ok); }
-  .flow li.now { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-ink); font-weight: 500; }
-  .flow li.gate { border-style: dashed; border-color: var(--line); }
-  .flow li.gate.now { border-color: var(--accent-ink); }
-
-  dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
-  dl.kv dt { color: var(--muted); font-size: 12.5px; }
-  dl.kv dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-
-  .muted { color: var(--muted); font-size: 12.5px; }
-  .err, .alert { color: var(--err); white-space: pre-wrap; }
-  .alert { background: var(--err-soft); border-radius: 6px; padding: 8px 12px; }
-  .alert:empty { display: none; }
-  .note { background: var(--accent-soft); color: var(--fg); border-radius: 6px; padding: 8px 12px; }
-  .note.ok { background: var(--ok-soft); color: var(--ok); }
-  .note:empty { display: none; }
-
-  /* 入口 Gate 的 intent 表單 */
-  .subhead { display: flex; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-  .igrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-  .isec { display: flex; flex-direction: column; gap: 6px; }
-  .isec-head { display: flex; align-items: center; gap: 10px; }
-  .isec-head > label, .isec-head .lbl { font-size: 13px; font-weight: 500; color: var(--fg); }
-  .isec-head .check label { font-size: 12.5px; color: var(--muted); }
-  .is-text { font-family: var(--font-body); font-size: 13.5px; }
-  .qlist { display: flex; flex-direction: column; gap: 8px; }
-  .qrow { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px; align-items: start;
-    padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
-  .qbody { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .q-text { min-height: 0; font-family: var(--font-body); font-size: 13.5px; }
-  .qrow.todo { border-color: var(--err); }
-  .qrow.todo .q-ans { border-color: var(--err); background: var(--err-soft); }
-  .warn { color: var(--warn); }
-  .verdict { font-size: 15px; }
-  .verdict b { color: var(--accent-ink); }
-
-  pre { margin: 0; background: var(--sunken); padding: 10px 12px; border-radius: 6px; overflow: auto; max-height: 440px;
-    white-space: pre-wrap; overflow-wrap: anywhere; }
-  details summary { cursor: pointer; font-size: 13px; }
-  details[open] summary { margin-bottom: 6px; }
-
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  td { padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
-  tr:last-child td { border-bottom: 0; }
-  td.ts { font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
-
-  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
-
-  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding: 16px; } header { padding: 12px 16px; } }
-  @media (prefers-reduced-motion: reduce) { .dot.run { animation: none; } }
-</style>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <header>
@@ -220,21 +83,32 @@ async function refresh() {
   if (!current) return;
   const s = await api(`/api/projects/${current}`);
   const hist = await api(`/api/projects/${current}/history`);
-  $("detail").innerHTML = statusHtml(s) + interruptHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
-  if (s.interrupt?.step === "entry_gate" && !s.run.running) loadIntent();
+  $("detail").innerHTML = statusHtml(s) + interruptHtml(s) + outputsHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
+  if (s.interrupt?.step === "entry_gate" && !s.run.running) loadIntentStatus();
   if (s.run.running) timer = setTimeout(refresh, 2000);
 }
 
+// 節點的中文說明；順序同 NODES
+const NODE_LABELS = {
+  entry_gate: "入口確認", ingest: "讀取來源", skim: "全篇速讀", skim_review: "確認是否分析",
+  classify_batch: "五分類", gap_routing: "缺口分流＋DB 查證", gen_questions: "產生問題單",
+  questions_review: "審核問題單", finalize: "產出 Word＋驗證",
+};
 function flowHtml(s) {
   const r = s.run;
   let now = -1;
   if (s.next.length) now = NODES.indexOf(s.next[0]);
   else if (r.running) now = NODES.indexOf(r.node) + 1;
   const finished = !r.running && !s.next.length;
+  const skipFrom = s.ended_without_discovery ? NODES.indexOf("classify_batch") : NODES.length;  // 判定不跑時後面的節點沒執行
   return `<ol class="flow">${NODES.map((n, i) => {
-    const cls = [GATES.has(n) ? "gate" : "", finished || (now >= 0 && i < now) ? "done" : "", i === now ? "now" : ""].join(" ");
-    return `<li class="${cls}">${n}</li>`;
-  }).join("")}</ol>`;
+    const state = i >= skipFrom ? "skipped" : (finished || (now >= 0 && i < now)) ? "done" : i === now ? "now" : "";
+    const cls = [GATES.has(n) ? "gate" : "", state, state === "now" && r.running ? "running" : ""].join(" ");
+    const tip = GATES.has(n) ? "（等你確認）" : "";
+    return `<li class="${cls}" title="${n}${tip}${state === "skipped" ? "（未執行）" : ""}">
+      <span class="no">${i + 1}</span><span class="lbl">${NODE_LABELS[n]}</span><span class="code">${n}</span></li>`;
+  }).join("")}</ol>
+  <div class="muted">虛線框＝要你確認的步驟${s.ended_without_discovery ? "；灰色刪除線＝判定不跑 Discovery，未執行" : ""}</div>`;
 }
 
 function statusHtml(s) {
@@ -266,16 +140,17 @@ function interruptHtml(s) {
       <pre>${esc(v.source_change_check)}\n${esc(v.sources.map((x) => `- ${x.file}（${x.reason}）`).join("\n"))}</pre>
       <div class="muted">以上來源自上次以來未變更，須人工確認。intent：<span class="mono">${esc(v.intent_path)}</span></div>
       ${v.intent_drafted ? `<div class="note">已依來源檔自動起草 intent 初稿。請在下方表單逐段確認、P0 每題填答案。</div>` : ""}
-      ${v.error ? `<div class="alert">${esc(v.error.join("\n"))}</div>` : ""}
-      <div class="subhead"><h2>intent</h2><button class="secondary small push" onclick="post('open-intent', false)">用編輯器開檔</button></div>
-      <div id="intent-form" class="col muted">載入 intent…</div>
+      ${gateErrors(v.error)}
+      <div class="subhead"><h2>intent</h2>
+        <a class="button secondary small push" href="/intent?id=${encodeURIComponent(current)}" target="_blank" rel="noopener">開啟 intent 維護頁</a></div>
+      <div id="intent-status" class="muted">檢查 intent…</div>
       <div class="subhead"><h2>確認</h2></div>
       <div class="field"><label for="g-who">確認人（具名確認以上來源為分析基準）</label><input id="g-who" value="${esc(last.confirmer || "")}"></div>
       <div class="field"><label for="g-date">確認日期</label><input id="g-date" value="${today}"></div>
       <div class="field"><label for="g-env">DB 查證環境（中途不得更換）</label>
       <select id="g-env">${[["", "請選擇"], ["prod", "PROD"], ["test", "TEST"]].map(([k, t]) =>
         `<option value="${k}" ${k === (last.env || "") ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-      <div class="actions"><button onclick="gateConfirm()">儲存 intent 並確認，開始</button></div>
+      <div class="actions"><button onclick="gateConfirm()">確認，開始</button></div>
     </section>`;
   }
   if (v.step === "skim_review") {
@@ -302,11 +177,22 @@ function interruptHtml(s) {
   return `<section><pre>${esc(JSON.stringify(v, null, 1))}</pre></section>`;
 }
 
+function outputsHtml(s) {
+  if (!s.outputs?.length) return "";
+  const note = s.ended_without_discovery
+    ? `<div class="note">skim 判定不跑 Discovery，所以只有來源快照與頁面索引；分析證據只有來源清單，不會產生問題單。判定理由見頁面索引開頭。</div>` : "";
+  return `<section><h2>產出檔案</h2>${note}
+    <ul class="outputs">${s.outputs.map((o) => `<li class="${o.exists ? "" : "missing"}">
+      <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span></div>
+      <div class="muted">${esc(o.purpose)}</div>
+      <div class="mono path">${esc(o.path)}</div></li>`).join("")}</ul></section>`;
+}
+
 function resultHtml(s) {
   const r = s.result;
   if (!r) return "";
   const vcls = r.validator.code === 0 ? "done" : "err";
-  let h = `<section><h2>產出</h2>`;
+  let h = `<section><h2>驗證</h2>`;
   if (r.docx) h += r.docx.path ? `<dl class="kv"><dt>問題單</dt><dd class="mono">${esc(r.docx.path)}</dd></dl>`
     : `<div class="alert">docx 產生失敗</div><pre>${esc(r.docx.output)}</pre>`;
   h += `<div class="status-head"><span class="mono">validate-evidence.js</span><span class="pill ${vcls}">exit ${r.validator.code}・${esc(r.validator.meaning)}</span></div><pre>${esc(r.validator.output)}</pre>`;
@@ -344,105 +230,33 @@ function gateMemo() { try { return JSON.parse(localStorage.getItem("sa-gate") ||
 async function gateConfirm() {
   const value = { confirmer: $("g-who").value, date: $("g-date").value, env: $("g-env").value };
   try { localStorage.setItem("sa-gate", JSON.stringify({ confirmer: value.confirmer, env: value.env })); } catch {}
-  if ($("i-title")) {
-    try { await saveIntent(); } catch (e) { alert("intent 儲存失敗：" + e.message); return; }
-  }
   resume(value);
 }
 
-// ---------- intent 表單 ----------
-const SECTION_NAMES = ["問題", "誰受影響", "期望結果", "約束"];
-async function loadIntent() {
-  const box = $("intent-form");
+
+// v.error 是上次按「確認，開始」時的結果，存檔不會更新它；intent 的部分改看下方即時的 intent-status，這裡只留其他項目
+function gateErrors(errors) {
+  const rest = (errors || []).filter((e) => !e.startsWith("intent") && !e.startsWith("P0 "));
+  return rest.length ? `<div class="alert">上次按「確認，開始」時：\n${esc(rest.join("\n"))}</div>` : "";
+}
+// intent 在另一頁維護；回到這頁時重新檢查一次
+async function loadIntentStatus() {
+  const box = $("intent-status");
   if (!box) return;
   try {
-    const r = await api(`/api/projects/${current}/intent`);
-    box.classList.remove("muted");
-    box.innerHTML = intentFormHtml(r.form);
-    checkIntentForm();
-  } catch (e) { box.innerHTML = `<div class="alert">${esc(e.message)}</div>`; }
+    const { errors } = await api(`/api/projects/${current}/intent`);
+    box.className = errors.length ? "alert" : "note ok";
+    box.textContent = errors.length ? "intent 尚未完成：\n" + errors.join("\n") : "intent 已可通過 Gate 檢查";
+  } catch (e) { box.className = "alert"; box.textContent = e.message; }
 }
-function intentFormHtml(f) {
-  const secs = SECTION_NAMES.map((n, i) => {
-    const s = f.sections[n] || { text: "", confirmed: false };
-    return `<div class="isec" data-name="${esc(n)}">
-      <div class="isec-head"><label for="is-${i}">${esc(n)}</label>
-        <span class="check push"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""}><label for="is-ok-${i}">已確認</label></span></div>
-      <textarea id="is-${i}" class="is-text" rows="4">${esc(s.text)}</textarea></div>`;
-  }).join("");
-  return `<div class="igrid">
-      <div class="field"><label for="i-title">標題</label><input id="i-title" value="${esc(f.title)}"></div>
-      <div class="field"><label for="i-proposer">提出者</label><input id="i-proposer" value="${esc(f.proposer.startsWith("<") ? "" : f.proposer)}" placeholder="姓名／單位"></div>
-      <div class="field"><label for="i-date">日期</label><input id="i-date" value="${esc(f.date)}"></div>
-      <div class="field"><label for="i-status">狀態</label><select id="i-status">${["draft", "accepted", "closed"].map((x) =>
-        `<option ${x === f.status ? "selected" : ""}>${x}</option>`).join("")}</select></div>
-    </div>
-    ${secs}
-    <div class="isec">
-      <div class="isec-head"><span class="lbl">待答問題</span>
-        <span class="check push"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""}><label for="iq-ok">已確認</label></span></div>
-      <div class="muted">P0＝不答就不能動工，且答錯不可逆；其餘標 P1。P0 每題都要填答案。</div>
-      <div id="iq-list" class="qlist">${f.questions.map(qRowHtml).join("")}</div>
-      <div class="actions"><button class="secondary small" onclick="addQuestion()">新增題目</button></div>
-    </div>
-    <div class="field"><label for="i-dec">決議紀錄</label><textarea id="i-dec" rows="3" placeholder="2026-10-02 由 王小明 決定 …">${esc(f.decisions)}</textarea></div>
-    <div id="i-missing" class="note"></div>
-    <div class="actions"><button class="secondary" onclick="saveIntent().catch((e) => alert(e.message))">只儲存 intent</button><span id="i-saved" class="muted"></span></div>`;
-}
-function qRowHtml(q) {
-  return `<div class="qrow">
-    <select class="q-pri" aria-label="優先序"><option ${q.priority === "P0" ? "selected" : ""}>P0</option><option ${q.priority === "P1" ? "selected" : ""}>P1</option></select>
-    <div class="qbody"><textarea class="q-text" rows="2" aria-label="題目">${esc(q.question)}</textarea>
-      <input class="q-ans" placeholder="答案" aria-label="答案" value="${esc(q.answer)}"></div>
-    <button class="danger small q-del" onclick="this.closest('.qrow').remove(); checkIntentForm()" ${q.priority === "P0" ? "hidden" : ""}>刪除</button>
-  </div>`;
-}
-function addQuestion() { $("iq-list").insertAdjacentHTML("beforeend", qRowHtml({ priority: "P1", question: "", answer: "" })); }
-function collectIntent() {
-  const sections = {};
-  document.querySelectorAll(".isec[data-name]").forEach((el) => {
-    sections[el.dataset.name] = { text: el.querySelector(".is-text").value, confirmed: el.querySelector(".is-ok").checked };
-  });
-  return {
-    title: $("i-title").value, proposer: $("i-proposer").value, date: $("i-date").value, status: $("i-status").value, sections,
-    questions: [...document.querySelectorAll(".qrow")]
-      .map((r) => ({ priority: r.querySelector(".q-pri").value, question: r.querySelector(".q-text").value, answer: r.querySelector(".q-ans").value }))
-      .filter((q) => q.priority === "P0" || q.question.trim()),  // P0 不可刪，空題目也保留
-    questions_confirmed: $("iq-ok").checked, decisions: $("i-dec").value,
-  };
-}
-// 只是填寫提示；放不放行以伺服器端 rules.check_intent 為準
-function checkIntentForm() {
-  if (!$("i-missing")) return;
-  const f = collectIntent(), miss = [];
-  SECTION_NAMES.forEach((n) => { if (!f.sections[n].confirmed) miss.push(`「${n}」未勾已確認`); });
-  if (!f.questions_confirmed) miss.push("「待答問題」未勾已確認");
-  ["問題", "期望結果"].forEach((n) => { if (!f.sections[n].text.trim()) miss.push(`「${n}」是空的`); });
-  document.querySelectorAll(".qrow").forEach((r, i) => {
-    const p0 = r.querySelector(".q-pri").value === "P0";
-    r.querySelector(".q-del").hidden = p0;  // P0 不可刪除，要刪先判斷是否該降為 P1
-    if (p0 && !r.querySelector(".q-text").value.trim()) miss.push(`第 ${i + 1} 題 P0 題目是空的`);
-    const todo = p0 && !r.querySelector(".q-ans").value.trim();
-    r.classList.toggle("todo", !!todo);
-    if (todo) miss.push(`第 ${i + 1} 題 P0 未答`);
-  });
-  $("i-missing").textContent = miss.length ? "尚缺：" + miss.join("、") : "intent 已可通過 Gate 檢查";
-  $("i-missing").classList.toggle("ok", !miss.length);
-}
-async function saveIntent() {
-  const r = await api(`/api/projects/${current}/intent`, { method: "PUT", body: JSON.stringify(collectIntent()) });
-  $("i-saved").textContent = "已儲存 " + new Date().toLocaleTimeString();
-  return r;
-}
-document.addEventListener("input", (e) => { if (e.target.closest("#intent-form")) checkIntentForm(); });
-document.addEventListener("change", (e) => { if (e.target.closest("#intent-form")) checkIntentForm(); });
+window.addEventListener("focus", loadIntentStatus);
 
 async function loadLlms() {
   $("np-llm").innerHTML = (await api("/api/llms")).map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
 }
 // 直接開檔（file://）或服務沒起來時 fetch 會丟 TypeError
 Promise.all([loadProjects(), loadLlms()]).catch((e) => alert(e instanceof TypeError
-  ? "SA Agent 服務未啟動。\n請執行 C:\\app\\sa\\start.bat，瀏覽器會自動開啟 http://127.0.0.1:8770"
+  ? "SA Agent 服務未啟動。\n請執行 C:\\app\\sa\\sa_start.bat，瀏覽器會自動開啟 http://127.0.0.1:8770"
   : e.message));
 </script>
 </body>

@@ -1,8 +1,6 @@
 """FastAPI：建立專案、執行／續跑 graph（背景執行緒）、查狀態、從 checkpoint 重跑。"""
 import json
-import os
 import sqlite3
-import subprocess
 import threading
 import traceback
 import uuid
@@ -12,6 +10,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -30,6 +29,7 @@ _saver = SqliteSaver(sqlite3.connect(str(config.CHECKPOINT_DB), check_same_threa
 graphs = {name: build_graph(real_deps(name), _saver) for name in config.LLM_LABELS}
 graph = graphs["codex"]  # 只讀狀態用，兩個 graph 結構相同
 app = FastAPI(title="SA Agent")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 _lock = threading.Lock()
 _runs: dict[str, dict] = {}  # thread_id → {"running", "node", "error"}
@@ -94,6 +94,11 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/intent")
+def intent_page():
+    return FileResponse(STATIC / "intent.html")
+
+
 @app.get("/api/llms")
 def list_llms():
     return [{"id": k, "label": v} for k, v in config.LLM_LABELS.items()]
@@ -130,6 +135,24 @@ def create_project(req: NewProject):
     return {"id": tid}
 
 
+# run 目錄下的產出：(相對路徑, 名稱, 作用)
+OUTPUTS = [
+    ("source", "來源快照", "分析當下複製的來源檔；原檔之後被改，分析仍以這份為準"),
+    ("attempt-1/SA-page-index.md", "頁面索引", "每頁一句摘要與實體，加上 skim 的跑／不跑 Discovery 判定與命中規則"),
+    ("attempt-1/SA-evidence.yaml", "分析證據", "事實、推論、未知、衝突、現況落差，每條附來源頁；之後寫規格的依據"),
+    ("attempt-1/SA-questions.md", "問題單（文字）", "要問需求方的問題，供畫面預覽與修改"),
+    ("SA-questions_v1.docx", "問題單（Word）", "核可後產生，拿去問需求方的正式版"),
+]
+
+
+def _outputs(run_dir: Optional[str]) -> list[dict]:
+    if not run_dir:
+        return []
+    base = Path(run_dir)
+    return [{"name": name, "purpose": purpose, "path": str(base / rel), "exists": (base / rel).exists()}
+            for rel, name, purpose in OUTPUTS]
+
+
 @app.get("/api/projects/{tid}")
 def get_project(tid: str):
     st = graph.get_state(_cfg(tid))
@@ -144,6 +167,7 @@ def get_project(tid: str):
         "interrupt": interrupt_value,
         "batch": [v.get("batch_idx"), len(v.get("batches") or [])],
         "run_dir": v.get("run_dir"),
+        "outputs": _outputs(v.get("run_dir")),
         "warnings": v.get("warnings", []),
         "db_log": v.get("db_log", []),
         "result": v.get("result"),
@@ -178,7 +202,8 @@ def get_intent(tid: str):
     if not path.exists():
         raise HTTPException(404, f"intent 檔不存在：{path}")
     md = path.read_text(encoding="utf-8-sig")
-    return {"form": intent_md.parse(md).model_dump(), "errors": rules.check_intent(md)}
+    return {"form": intent_md.parse(md).model_dump(), "errors": rules.check_intent(md),
+            "hints": dict(intent_md.SECTIONS)}
 
 
 @app.put("/api/projects/{tid}/intent")
@@ -188,19 +213,6 @@ def put_intent(tid: str, form: intent_md.IntentForm):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(md, encoding="utf-8")
     return {"errors": rules.check_intent(md)}
-
-
-@app.post("/api/projects/{tid}/open-intent")
-def open_intent(tid: str):
-    """用本機預設程式開 intent 檔（單機工具，服務與瀏覽器在同一台）。"""
-    path = _intent_path(tid)
-    if not path.exists():
-        raise HTTPException(404, f"intent 檔不存在：{path}")
-    try:
-        os.startfile(path)
-    except OSError:  # .md 沒有關聯程式時改用記事本
-        subprocess.Popen(["notepad.exe", str(path)])
-    return {"ok": True}
 
 
 @app.delete("/api/projects/{tid}")

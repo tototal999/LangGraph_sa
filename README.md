@@ -51,28 +51,39 @@ M2：第二輪回填答案、GATE。M3：平行節點（多模組同時查 DB）
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
-.\start.bat
+.\sa_start.bat
 ```
 
 瀏覽器開 `http://127.0.0.1:8770`。第一次試跑建議先降 effort 省時間與訂閱額度：
 
 ```powershell
-cd C:\app\sa; $env:SA_EFFORT="low"; .\start.bat
+cd C:\app\sa; $env:SA_EFFORT="low"; .\sa_start.bat
 ```
 
 ## 使用
 
 1. 專案目錄準備來源檔；`intent\<代號>.md` 不存在時，建專案會由所選 LLM 依來源檔自動起草。
 2. 「新增分析」：專案目錄必須是已存在的完整路徑；來源檔每行一個完整路徑；選分析用的 LLM（預設 Claude）。
-3. 入口 Gate：在 intent 表單逐段勾「已確認」、補「問題」與「期望結果」、P0 每題填答案（P0 不可刪除，
-   判斷錯了先改成 P1 才能刪）；填確認人、選 PROD/TEST，按「儲存 intent 並確認，開始」。
-   確認人與 DB 環境記在瀏覽器，下次自動帶出。要自由編輯可按「用編輯器開檔」。
-4. skim 結果：確認跑或不跑 Discovery（可推翻建議）。
+3. 入口 Gate：按「開啟 intent 維護頁」（另開分頁），在表單逐段勾「已確認」、補「問題」與「期望結果」、P0 每題填答案（P0 不可刪除，
+   判斷錯了先改成 P1 才能刪）；存檔後回主畫面，Gate 會重新檢查；填確認人、選 PROD/TEST，按「確認，開始」。
+   確認人與 DB 環境記在瀏覽器，下次自動帶出。intent 一律在網頁表單維護。
+4. skim 結果：確認跑或不跑 Discovery（可推翻建議；按了不跑之後想改，從 Checkpoint 表 `skim_review` 那列「從這裡重跑」）。
 5. 問題單預覽：核可產 v1 docx，或填意見重新產生。
 6. 任一 checkpoint 可「從這裡重跑」；節點失敗時按「重跑失敗的節點」。
 7. 建錯的專案按狀態區的「刪除專案」：移除專案登記與 checkpoint，專案目錄下已產出的檔案保留；執行中不能刪。
 
-產出在 `<專案目錄>\docs\sa\run-N\`。
+狀態區的流程條以 1～9 編號加中文說明：灰底 ✓＝已完成、實心綠＝目前這一步、白底＝還沒到、
+虛線框＝要你確認的步驟、刪除線＝判定不跑 Discovery 未執行。
+
+產出在 `<專案目錄>\docs\sa\run-N\`，畫面「產出檔案」區塊逐項列出是否已產生、作用與完整路徑：
+
+| 檔案 | 作用 |
+|---|---|
+| `source\` | 來源快照；原檔之後被改，分析仍以這份為準 |
+| `attempt-1\SA-page-index.md` | 每頁摘要與實體，加上 skim 的跑／不跑判定與命中規則 |
+| `attempt-1\SA-evidence.yaml` | 事實、推論、未知、衝突、現況落差，每條附來源頁；之後寫規格的依據 |
+| `attempt-1\SA-questions.md` | 問題單文字版，供畫面預覽與修改 |
+| `SA-questions_v1.docx` | 問題單 Word 正式版，核可後產生 |
 
 ## 設定
 
@@ -102,8 +113,10 @@ M1 開發中。詳細規格見 [docs/spec.md](docs/spec.md)。
 | codex 實呼叫 skim／五分類 schema | 已驗證（effort low） |
 | UI 實跑：Gate → ingest → skim（xlsx 範例） | 已驗證，skim 正確判定不跑 Discovery |
 | Claude（Sonnet 5.5）實呼叫 intent 起草 | 已驗證（隔離目錄，md 來源） |
-| UI 實跑：五分類 → DB 查證 → 出題 → docx | 未驗證 |
-| Claude 讀 pptx 截圖、Claude 跑完整 Discovery | 未驗證 |
+| UI 實跑：intent 起草 → 維護頁 → Gate → skim（RAG2a，md 來源，Claude） | 已驗證 |
+| Claude 跑五分類 → DB 查證 → 出題（RAG2a） | 已驗證：37 事實、22 未知、20 題，停在審核問題單 |
+| 核可後產 docx＋validator（真實專案） | 未驗證 |
+| Claude 讀 pptx 截圖 | 未驗證 |
 | 真實 EBS 專案驗收（effort max，門檻 75/100） | 未驗證 |
 
 已知限制：

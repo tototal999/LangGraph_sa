@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>intent 維護 · SA Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>SA Agent</h1>
+  <span class="sub">intent 維護</span>
+</header>
+<main class="page">
+  <section>
+    <div class="status-head"><h2>專案</h2><span id="p-name"></span></div>
+    <div class="muted">intent 檔：<span id="p-path" class="mono"></span></div>
+    <div class="muted">存檔後回到 SA Agent 主畫面，入口 Gate 會重新檢查，再按「確認，開始」。</div>
+  </section>
+  <section>
+    <div id="intent-form" class="col muted">載入 intent…</div>
+  </section>
+</main>
+<div class="savebar">
+  <div id="i-missing" class="note"></div>
+  <div class="actions"><span id="i-saved" class="muted"></span><button onclick="saveIntent().catch((e) => alert(e.message))">儲存 intent</button></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opt });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
+const current = new URLSearchParams(location.search).get("id");
+let dirty = false;
+
+// ---------- intent 表單 ----------
+const SECTION_NAMES = ["問題", "誰受影響", "期望結果", "約束"];
+const EXAMPLES = {
+  "問題": "例：同事遇到 PO／RCV 問題時，只能翻個人筆記或 Excel 找過去的處理方式，彼此無法分享；同樣的問題每個人各自查、各自問。",
+  "誰受影響": "例：採購、倉管同事約 10 人；EBS PO／RCV 模組。",
+  "期望結果": "例：同事輸入問題就能查到過去案例與處理方式，回答附來源。",
+  "約束": "例：第一版不查 EBS 即時資料、不執行任何 SQL；只限台灣廠。",
+};
+let HINTS = {};
+async function loadIntent() {
+  const box = $("intent-form");
+  try {
+    const p = (await api("/api/projects")).find((x) => x.id === current);
+    if (!p) throw new Error("找不到此專案，請從 SA Agent 主畫面重新開啟");
+    $("p-name").textContent = `${p.name}（${p.code}）`;
+    $("p-path").textContent = `${p.workspace}\\intent\\${p.code}.md`;
+    document.title = `intent 維護 · ${p.code}`;
+    const r = await api(`/api/projects/${current}/intent`);
+    box.classList.remove("muted");
+    HINTS = r.hints || {};
+    box.innerHTML = intentFormHtml(r.form);
+    checkIntentForm();
+  } catch (e) { box.innerHTML = `<div class="alert">${esc(e.message)}</div>`; }
+}
+function intentFormHtml(f) {
+  const secs = SECTION_NAMES.map((n, i) => {
+    const s = f.sections[n] || { text: "", confirmed: false };
+    return `<div class="isec" data-name="${esc(n)}">
+      <div class="isec-head"><label for="is-${i}">${esc(n)}</label>
+        <span class="check push"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""}><label for="is-ok-${i}">已確認</label></span></div>
+      <div class="muted">${esc(HINTS[n] || "")}</div>
+      <textarea id="is-${i}" class="is-text" rows="4" placeholder="${esc(EXAMPLES[n])}">${esc(s.text)}</textarea></div>`;
+  }).join("");
+  return `<div class="note">
+      intent 是這個需求的「原始說法」：提出者遇到什麼困難、想要什麼結果、有哪些限制。SA 分析會拿它對照來源文件。<br>
+      每一段：讀過、補齊或修正內容後，勾右邊的「已確認」。開頭是「&gt;」的句子是從來源文件逐字摘出的原文，可保留、修改或刪除。<br>
+      「問題」和「期望結果」一定要有內容；P0 題目一定要填答案。全部完成，底部會顯示「intent 已可通過 Gate 檢查」。
+    </div>
+    <div class="igrid">
+      <div class="field wide"><label for="i-title">標題</label><input id="i-title" value="${esc(f.title)}"></div>
+      <div class="field"><label for="i-proposer">提出者</label><input id="i-proposer" value="${esc(f.proposer.startsWith("<") ? "" : f.proposer)}" placeholder="姓名／單位"></div>
+      <div class="field"><label for="i-date">日期</label><input id="i-date" value="${esc(f.date)}"></div>
+      <div class="field"><label for="i-status">狀態</label><select id="i-status">${["draft", "accepted", "closed"].map((x) =>
+        `<option ${x === f.status ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+    </div>
+    ${secs}
+    <div class="isec">
+      <div class="isec-head"><span class="lbl">待答問題</span>
+        <span class="check push"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""}><label for="iq-ok">已確認</label></span></div>
+      <div class="muted">P0＝不答就不能動工，且答錯不可逆；其餘標 P1。P0 每題都要填答案，且不可刪除。</div>
+      <div id="iq-list" class="qlist">${f.questions.map(qRowHtml).join("")}</div>
+      <div class="actions"><button class="secondary small" onclick="addQuestion()">新增題目</button></div>
+    </div>
+    <div class="field"><label for="i-dec">決議紀錄</label><textarea id="i-dec" rows="3" placeholder="2026-10-02 由 王小明 決定 …">${esc(f.decisions)}</textarea></div>`;
+}
+function qRowHtml(q) {
+  return `<div class="qrow">
+    <select class="q-pri" aria-label="優先序"><option ${q.priority === "P0" ? "selected" : ""}>P0</option><option ${q.priority === "P1" ? "selected" : ""}>P1</option></select>
+    <div class="qbody"><textarea class="q-text" rows="2" aria-label="題目">${esc(q.question)}</textarea>
+      <input class="q-ans" placeholder="答案" aria-label="答案" value="${esc(q.answer)}"></div>
+    <button class="danger small q-del" onclick="this.closest('.qrow').remove(); dirty = true; checkIntentForm()" ${q.priority === "P0" ? "hidden" : ""}>刪除</button>
+  </div>`;
+}
+function addQuestion() {
+  $("iq-list").insertAdjacentHTML("beforeend", qRowHtml({ priority: "P1", question: "", answer: "" }));
+  $("iq-list").lastElementChild.querySelector(".q-text").focus();
+}
+function collectIntent() {
+  const sections = {};
+  document.querySelectorAll(".isec[data-name]").forEach((el) => {
+    sections[el.dataset.name] = { text: el.querySelector(".is-text").value, confirmed: el.querySelector(".is-ok").checked };
+  });
+  return {
+    title: $("i-title").value, proposer: $("i-proposer").value, date: $("i-date").value, status: $("i-status").value, sections,
+    questions: [...document.querySelectorAll(".qrow")]
+      .map((r) => ({ priority: r.querySelector(".q-pri").value, question: r.querySelector(".q-text").value, answer: r.querySelector(".q-ans").value }))
+      .filter((q) => q.priority === "P0" || q.question.trim()),  // P0 不可刪，空題目也保留
+    questions_confirmed: $("iq-ok").checked, decisions: $("i-dec").value,
+  };
+}
+// 只是填寫提示；放不放行以伺服器端 rules.check_intent 為準
+function checkIntentForm() {
+  if (!$("i-title")) return;
+  const f = collectIntent(), miss = [];
+  SECTION_NAMES.forEach((n) => { if (!f.sections[n].confirmed) miss.push(`「${n}」未勾已確認`); });
+  if (!f.questions_confirmed) miss.push("「待答問題」未勾已確認");
+  ["問題", "期望結果"].forEach((n) => { if (!f.sections[n].text.trim()) miss.push(`「${n}」是空的`); });
+  document.querySelectorAll(".qrow").forEach((r, i) => {
+    const p0 = r.querySelector(".q-pri").value === "P0";
+    r.querySelector(".q-del").hidden = p0;  // P0 不可刪除，要刪先判斷是否該降為 P1
+    if (p0 && !r.querySelector(".q-text").value.trim()) miss.push(`第 ${i + 1} 題 P0 題目是空的`);
+    const todo = p0 && !r.querySelector(".q-ans").value.trim();
+    r.classList.toggle("todo", !!todo);
+    if (todo) miss.push(`第 ${i + 1} 題 P0 未答`);
+  });
+  $("i-missing").textContent = miss.length ? "尚缺：" + miss.join("、") : "intent 已可通過 Gate 檢查";
+  $("i-missing").classList.toggle("ok", !miss.length);
+}
+async function saveIntent() {
+  const r = await api(`/api/projects/${current}/intent`, { method: "PUT", body: JSON.stringify(collectIntent()) });
+  dirty = false;
+  $("i-saved").textContent = "已儲存 " + new Date().toLocaleTimeString();
+  return r;
+}
+for (const ev of ["input", "change"]) {
+  document.addEventListener(ev, (e) => { if (e.target.closest("#intent-form")) { dirty = true; $("i-saved").textContent = "未儲存"; checkIntentForm(); } });
+}
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveIntent().catch((err) => alert(err.message)); }
+});
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+loadIntent();
+</script>
+</body>
+</html>

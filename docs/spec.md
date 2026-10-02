@@ -20,7 +20,7 @@ AI 只做語意判斷（摘要、分類、寫查詢、出題），編號、計�
 2. As an SA, I want to 指定一或多個來源檔（pptx／docx／xlsx／md／txt），so that 分析基準明確。
 3. As an SA, I want to 在入口填寫確認人與日期，so that 符合「具名確認來源組合」的 Gate。
 4. As an SA, I want to 在入口選擇 PROD 或 TEST，so that DB 查證環境被記錄且中途不變。
-5. As an SA, I want 工具在 `intent/<代號>.md` 不存在時由所選 LLM 依來源檔起草初稿（引用逐字比對原文，比對不到的只留註解），入口 Gate 檢查「待確認」標記已刪、「問題」「期望結果」有內容、每題 `[P0]` 有「答：」，so that 沒有經人確認的 intent 不會進 Discovery。入口 Gate 畫面以表單維護 intent（每段「已確認」勾選框＝刪待確認標記，待答問題逐題填答案），存檔時由 `app/intent.py` 依固定格式重產整份檔案；確認人與 DB 環境記在瀏覽器，下次自動帶出。
+5. As an SA, I want 工具在 `intent/<代號>.md` 不存在時由所選 LLM 依來源檔起草初稿（引用逐字比對原文，比對不到的只留註解），入口 Gate 檢查「待確認」標記已刪、「問題」「期望結果」有內容、每題 `[P0]` 有「答：」，so that 沒有經人確認的 intent 不會進 Discovery。intent 在獨立的維護頁（`/intent?id=<專案>`，從入口 Gate 另開分頁）以表單維護（每段「已確認」勾選框＝刪待確認標記，待答問題逐題填答案），存檔時由 `app/intent.py` 依固定格式重產整份檔案；確認人與 DB 環境記在瀏覽器，下次自動帶出。
 6. As an SA, I want 工具在入口顯示 `SOURCE_CHANGE_CHECK: MANUAL_REQUIRED` 與來源清單，so that 我知道沒有自動變更偵測。
 7. As an SA, I want 來源自動複製到 `docs/sa/run-N/source/`，so that `source_refs` 永遠指向凍結的那一份。
 8. As an SA, I want 每次新分析自動取下一個 run 編號，so that 舊 run 的 snapshot 不被覆蓋。
@@ -83,7 +83,7 @@ AI 只做語意判斷（摘要、分類、寫查詢、出題），編號、計�
   取得 checkpoint，以該 checkpoint 的 config 續跑。
 - Web API：建立專案、列出專案、取得狀態（目前節點、interrupt 內容、錯誤）、送出 resume 值、
   列出 checkpoint、從 checkpoint 重跑、刪除專案（執行中回 409；只刪登記與 checkpoint）、
-  讀寫 intent 表單、以本機預設程式開 intent 檔。graph 在背景執行緒執行，前端輪詢。
+  讀寫 intent 表單；專案狀態附 `outputs`（run 目錄下 5 項產出是否存在、作用、路徑）。graph 在背景執行緒執行，前端輪詢。
 - LLM：每種 LLM 各建一個 graph、共用同一個 checkpoint DB；專案用哪個記在 `projects.json` 的 `llm`。
 - intent 表單：P0 題目不可刪除（要刪先改成 P1）；空題目的 P0 也保留並提示。
 - xlsx 來源：每個工作表一頁（超過 40 列再切），ref 為 `SRC-XLS#<檔名>#sheet-<工作表>`；只讀儲存格值，不讀圖片與圖表。
