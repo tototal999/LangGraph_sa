@@ -10,8 +10,9 @@ from pptx import Presentation
 from app import rules
 from app.deps import Deps, run_node
 from app.graph import build_graph
-from app.schemas import (ClassifyOut, ConflictOut, DbJudgeOut, DbVerdict, FactOut, GapOut, InferenceOut,
-                         Option, PageGist, QuestionOut, QuestionsOut, Routing, RoutingOut, SkimOut, UnknownOut)
+from app.schemas import (ClassifyOut, ConflictOut, DbJudgeOut, DbVerdict, DraftQuestion, FactOut, GapOut,
+                         InferenceOut, IntentDraftOut, Option, PageGist, QuestionOut, QuestionsOut, Quote, Routing,
+                         RoutingOut, SkimOut, UnknownOut)
 
 SLIDES = 12  # 兩批：1-10、11-12
 
@@ -38,6 +39,12 @@ class FakeLLM:
 
     def ask(self, step, user, schema):
         self.calls.append(step)
+        if schema is IntentDraftOut:
+            return IntentDraftOut(
+                title="WMS 檢驗結果回寫", problem=[Quote(text="WMS 檢驗結果回寫 ERP", ref=ref(3))],
+                affected=[], expected=[Quote(text="這句來源沒有", ref=ref(3))], constraints=[],
+                questions=[DraftQuestion(priority="P0", question="回寫失敗要不要擋出貨？"),
+                           DraftQuestion(priority="P1", question="報表要不要分頁？")])
         if schema is SkimOut:
             return SkimOut(
                 pages=[PageGist(ref=ref(i), gist=f"g{i}", entities=["WMS"] if i in (3, 11) else [],
@@ -110,10 +117,24 @@ def fake_sql(env, sql):
     return {"columns": ["table_name"], "rows": [["SUNON_QA_RESULT_T"]]}
 
 
+INTENT_OK = """# Intent: x
+
+## 問題
+檢驗結果要人工抄
+
+## 期望結果
+自動回寫
+
+## 待答問題
+1. [P0] 擋出貨？
+   答：要
+"""
+
+
 @pytest.fixture
 def ws(tmp_path):
     (tmp_path / "intent").mkdir()
-    (tmp_path / "intent" / "QA01.md").write_text("# intent", encoding="utf-8")
+    (tmp_path / "intent" / "QA01.md").write_text(INTENT_OK, encoding="utf-8")
     make_pptx(tmp_path / "簡報.pptx", SLIDES)
     return tmp_path
 
@@ -127,7 +148,7 @@ def start(ws, llm, saver=None):
     return graph, cfg
 
 
-GATE_OK = {"confirmer": "王小明", "date": "2026-09-28", "env": "test", "intent_p0_answered": True}
+GATE_OK = {"confirmer": "王小明", "date": "2026-09-28", "env": "test"}
 
 
 def pending(graph, cfg):
@@ -189,12 +210,38 @@ def test_full_flow(ws):
     assert res["validator"]["code"] == 2, res["validator"]["output"]
 
 
-def test_gate_rejects_missing_intent(ws):
-    (ws / "intent" / "QA01.md").unlink()
-    graph, cfg = start(ws, FakeLLM())
+def test_missing_intent_is_drafted_and_gated(ws):
+    intent = ws / "intent" / "QA01.md"
+    intent.unlink()
+    llm = FakeLLM()
+    graph, cfg = start(ws, llm)
+    assert pending(graph, cfg)["intent_drafted"] is True
+    md = intent.read_text(encoding="utf-8")
+    # 原文比對得到的引用寫進正文，比對不到的只留註解
+    assert "> WMS 檢驗結果回寫 ERP（SRC-PPT#slide-003）" in md
+    assert "> 這句來源沒有" not in md and "找不到原文：這句來源沒有" in md
+    assert "1. [P0] 回寫失敗要不要擋出貨？\n   答：" in md
+
     graph.invoke(Command(resume=GATE_OK), cfg)
     p = pending(graph, cfg)
-    assert p["step"] == "entry_gate" and any("intent" in e for e in p["error"])
+    assert p["step"] == "entry_gate" and p["intent_drafted"] is False
+    assert any("待確認" in e for e in p["error"])
+    assert any(e.startswith("P0 未答：1. [P0]") for e in p["error"])
+    assert any("期望結果" in e for e in p["error"])
+    assert llm.calls.count("intent_draft") == 1  # 續跑不會重新起草、不會蓋掉使用者改的內容
+
+    # 使用者改完：刪標記、補期望結果、答 P0
+    md = md.replace(rules.INTENT_PENDING, "").replace("## 期望結果\n", "## 期望結果\n自動回寫\n")
+    intent.write_text(md.replace("   答：\n2.", "   答：要擋\n2."), encoding="utf-8")
+    graph.invoke(Command(resume=GATE_OK), cfg)
+    assert pending(graph, cfg)["step"] == "skim_review"
+
+
+def test_check_intent_rules():
+    assert rules.check_intent(INTENT_OK) == []
+    assert rules.check_intent(INTENT_OK.replace("答：要", "答: 要")) == []  # 半形冒號也算
+    errs = rules.check_intent(INTENT_OK.replace("   答：要\n", "").replace("檢驗結果要人工抄", "<!-- 提示 -->"))
+    assert errs == ["intent 的「問題」是空的", "P0 未答：1. [P0] 擋出貨？"]
 
 
 def test_skim_says_skip_ends(ws):
@@ -266,8 +313,60 @@ def test_xlsx_source_pages(ws):
     assert st["evidence"]["sources"][0]["snapshot"] == "docs/sa/run-1/source/報告.xlsx"
 
 
+def test_md_txt_source_pages(ws):
+    (ws / "架構.md").write_text("# 標題\n\n" + "\n".join(f"- 第 {i} 行" for i in range(35)), encoding="utf-8")
+    (ws / "備忘.txt").write_bytes("條碼圖檔整合\n".encode("cp950"))
+
+    deps = Deps(llm=FakeLLM(), run_sql=fake_sql, run_node=run_node, render_png=None)
+    graph = build_graph(deps, InMemorySaver())
+    cfg = {"configurable": {"thread_id": "x2"}}
+    files = [str(ws / "架構.md"), str(ws / "備忘.txt")]
+    graph.invoke({"workspace": str(ws), "code": "QA01", "project_name": "x", "files": files}, cfg)
+    graph.invoke(Command(resume=GATE_OK), cfg)
+    st = graph.get_state(cfg).values
+    assert [p["ref"] for p in st["pages"]] == [
+        "SRC-DOC#架構.md#p-001",
+        "SRC-DOC#架構.md#p-002",
+        "SRC-DOC2#備忘.txt#p-001",
+    ]
+    assert st["pages"][0]["text"].startswith("# 標題")
+    assert st["pages"][2]["text"] == "條碼圖檔整合"
+
+
 def test_guard_sql():
     assert rules.guard_sql("select 1", 50) == "select 1 LIMIT 50"
     for bad in ["delete from x", "select 1; drop table x", "pragma table_info(x)"]:
         with pytest.raises(ValueError):
             rules.guard_sql(bad, 50)
+
+
+def test_intent_form_roundtrip():
+    from app import intent as im
+    hand = (
+        "# Intent: 知識庫\n\n提出者: 王小明   日期: 2026-10-02   狀態: draft\n\n"
+        "## 問題\n\n<!-- 待確認 -->\n<!-- 填寫說明 -->\n> 原文一句（SRC-DOC#a.md#p-001）\n"
+        "<!-- 已移除，在 SRC-DOC#a.md#p-001 找不到原文：亂寫 -->\n\n"
+        "## 誰受影響\n\n同事\n\n## 期望結果\n\n<!-- 說明 -->\n\n## 約束\n\n\n"
+        "## 待答問題\n\n<!-- 格式說明 -->\n1. [P0] 管理員可否查看\n   私人案例？\n   答：yes\n2. [P1] 保存多久？\n   答：\n3. 沒標優先序\n\n"
+        "## 決議紀錄\n\n<!-- - YYYY-MM-DD 由 <誰> 決定 <什麼> -->\n- 2026-10-02 由 王小明 決定 先做 PO\n"
+    )
+    f = im.parse(hand)
+    assert (f.title, f.proposer, f.date, f.status) == ("知識庫", "王小明", "2026-10-02", "draft")
+    assert f.sections["問題"].confirmed is False and f.sections["誰受影響"].confirmed is True
+    # 填寫說明丟掉，「已移除」註解保留
+    assert f.sections["問題"].text.startswith("> 原文一句") and "已移除" in f.sections["問題"].text
+    assert f.sections["期望結果"].text == ""
+    assert [(q.priority, q.question, q.answer) for q in f.questions] == [
+        ("P0", "管理員可否查看 私人案例？", "yes"), ("P1", "保存多久？", ""), ("P1", "沒標優先序", "")]
+    assert f.decisions == "- 2026-10-02 由 王小明 決定 先做 PO"
+    # render 後再 parse 不變
+    assert im.parse(im.render(f)) == f
+
+    # 表單全部勾已確認、補上期望結果 → Gate 放行；P0 答案清空 → 擋下
+    for s in f.sections.values():
+        s.confirmed = True
+    f.questions_confirmed = True
+    f.sections["期望結果"].text = "同事查得到答案"
+    assert rules.check_intent(im.render(f)) == []
+    f.questions[0].answer = ""
+    assert rules.check_intent(im.render(f)) == ["P0 未答：1. [P0] 管理員可否查看 私人案例？"]

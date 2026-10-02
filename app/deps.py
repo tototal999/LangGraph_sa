@@ -46,8 +46,9 @@ class Deps:
     render_png: Optional[Callable[[Path, Path], list[Path]]]
 
 
-def real_deps() -> Deps:
+def real_deps(llm: str = "codex") -> Deps:
     from .ingest import render_pptx_png
-    from .llm import CodexLLM
+    from .llm import ClaudeLLM, CodexLLM
 
-    return Deps(llm=CodexLLM(), run_sql=run_sql, run_node=run_node, render_png=render_pptx_png)
+    impl = {"codex": CodexLLM, "claude": ClaudeLLM}[llm]()
+    return Deps(llm=impl, run_sql=run_sql, run_node=run_node, render_png=render_pptx_png)

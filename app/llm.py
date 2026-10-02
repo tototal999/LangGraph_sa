@@ -98,3 +98,51 @@ class CodexLLM:
             return schema.model_validate_json(raw)
         except ValidationError as e:
             raise LLMError(f"{step}: codex 輸出不符 schema：{e}") from e
+
+
+class ClaudeLLM:
+    """claude CLI --print；--json-schema 限定輸出，結果在 structured_output。只有附圖時開 Read 讀圖。"""
+
+    def __init__(self, model: str = config.CLAUDE_MODEL):
+        self.model = model
+
+    def ask(self, step: str, user: list | str, schema: type[T]) -> T:
+        blocks = [{"type": "text", "text": user}] if isinstance(user, str) else user
+        text = "\n\n".join(b["text"] for b in blocks if b["type"] == "text")
+        images = [b["path"] for b in blocks if b["type"] == "image_path"]
+        prompt = f"# ===== system-analysis skill =====\n\n{skill_text()}\n\n# ===== 本次任務 =====\n\n{text}"
+        role = ROLE
+        tools = ["--tools", ""]
+        if images:
+            role += "附圖只能用 Read 工具讀下列圖檔，不讀其他任何檔案。"
+            prompt += "\n\n# ===== 附圖 =====\n\n" + "\n".join(images)
+            tools = ["--tools", "Read", "--add-dir", *sorted({str(Path(i).parent) for i in images})]
+
+        config.DATA_DIR.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as tmp:
+            cmd = [
+                config.CLAUDE_BIN, "-p",
+                "--model", self.model,
+                "--output-format", "json",
+                "--system-prompt", role,
+                "--json-schema", json.dumps(strict_schema(schema), ensure_ascii=False),
+                # 不載入使用者／專案設定、hooks、MCP、skills，也不留 session 檔
+                "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+                "--no-session-persistence",
+                *tools,
+            ]
+            try:
+                p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                                   cwd=tmp, timeout=config.CODEX_TIMEOUT)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise LLMError(f"{step}: claude 無法執行：{e}") from e
+        try:
+            out = json.loads(p.stdout)
+        except json.JSONDecodeError:
+            raise LLMError(f"{step}: claude exit {p.returncode}：{(p.stderr or p.stdout).strip()[-800:]}")
+        if p.returncode != 0 or out.get("is_error") or out.get("structured_output") is None:
+            raise LLMError(f"{step}: claude 失敗（exit {p.returncode}，{out.get('subtype')}）：{str(out.get('result'))[-800:]}")
+        try:
+            return schema.model_validate(out["structured_output"])
+        except ValidationError as e:
+            raise LLMError(f"{step}: claude 輸出不符 schema：{e}") from e

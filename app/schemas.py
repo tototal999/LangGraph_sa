@@ -111,3 +111,23 @@ class QuestionOut(BaseModel):
 
 class QuestionsOut(BaseModel):
     items: list[QuestionOut]
+
+
+# ---------- intent 初稿 ----------
+class Quote(BaseModel):
+    text: str
+    ref: str
+
+
+class DraftQuestion(BaseModel):
+    priority: Literal["P0", "P1"]
+    question: str
+
+
+class IntentDraftOut(BaseModel):
+    title: str
+    problem: list[Quote]
+    affected: list[Quote]
+    expected: list[Quote]
+    constraints: list[Quote]
+    questions: list[DraftQuestion]

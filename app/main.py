@@ -1,6 +1,8 @@
 """FastAPI：建立專案、執行／續跑 graph（背景執行緒）、查狀態、從 checkpoint 重跑。"""
 import json
+import os
 import sqlite3
+import subprocess
 import threading
 import traceback
 import uuid
@@ -14,7 +16,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from . import config
+from . import config, rules
+from . import intent as intent_md
 from .deps import real_deps
 from .graph import build_graph
 
@@ -23,8 +26,10 @@ PROJECTS_FILE = config.DATA_DIR / "projects.json"
 STATIC = Path(__file__).parent / "static"
 
 _saver = SqliteSaver(sqlite3.connect(str(config.CHECKPOINT_DB), check_same_thread=False))
-graph = build_graph(real_deps(), _saver)
-app = FastAPI(title="SA Assistant")
+# 每種 LLM 各一個 graph，共用同一個 checkpoint DB；專案用哪個記在 projects.json 的 llm（舊專案沒有就是 codex）
+graphs = {name: build_graph(real_deps(name), _saver) for name in config.LLM_LABELS}
+graph = graphs["codex"]  # 只讀狀態用，兩個 graph 結構相同
+app = FastAPI(title="SA Agent")
 
 _lock = threading.Lock()
 _runs: dict[str, dict] = {}  # thread_id → {"running", "node", "error"}
@@ -52,9 +57,12 @@ def _start(tid: str, payload: Any, cfg: dict) -> None:
             raise HTTPException(409, "此專案正在執行")
         _runs[tid] = {"running": True, "node": None, "error": None}
 
+    proj = next((p for p in _load_projects() if p["id"] == tid), {})
+    g = graphs[proj.get("llm", "codex")]
+
     def work():
         try:
-            for update in graph.stream(payload, cfg, stream_mode="updates"):
+            for update in g.stream(payload, cfg, stream_mode="updates"):
                 _runs[tid]["node"] = next(iter(update), None)
         except Exception as e:
             _runs[tid]["error"] = f"{type(e).__name__}: {e}"
@@ -70,6 +78,7 @@ class NewProject(BaseModel):
     workspace: str
     code: str
     files: list[str]
+    llm: str = "claude"
 
 
 class Resume(BaseModel):
@@ -85,12 +94,18 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/api/llms")
+def list_llms():
+    return [{"id": k, "label": v} for k, v in config.LLM_LABELS.items()]
+
+
 @app.get("/api/projects")
 def list_projects():
     out = []
     for p in _load_projects():
         st = graph.get_state(_cfg(p["id"]))
-        out.append({**p, "next": _next(st), "running": _runs.get(p["id"], {}).get("running", False)})
+        out.append({**p, "llm_label": config.LLM_LABELS[p.get("llm", "codex")],
+                    "next": _next(st), "running": _runs.get(p["id"], {}).get("running", False)})
     return out
 
 
@@ -104,10 +119,12 @@ def create_project(req: NewProject):
         raise HTTPException(400, f"專案目錄必須是已存在的完整路徑：{req.workspace!r}")
     if not req.code.strip():
         raise HTTPException(400, "缺專案代號")
+    if req.llm not in config.LLM_LABELS:
+        raise HTTPException(400, f"LLM 只能是 {'／'.join(config.LLM_LABELS)}")
     tid = uuid.uuid4().hex[:12]
     projects = _load_projects()
     projects.append({"id": tid, "name": req.name, "workspace": req.workspace, "code": req.code,
-                     "files": files, "created": datetime.now().isoformat(timespec="seconds")})
+                     "files": files, "llm": req.llm, "created": datetime.now().isoformat(timespec="seconds")})
     PROJECTS_FILE.write_text(json.dumps(projects, ensure_ascii=False, indent=1), encoding="utf-8")
     _start(tid, {"workspace": req.workspace, "code": req.code, "project_name": req.name, "files": files}, _cfg(tid))
     return {"id": tid}
@@ -144,6 +161,61 @@ def resume(tid: str, req: Resume):
 def retry(tid: str):
     """節點失敗後，從最後一個 checkpoint 重跑失敗的節點。"""
     _start(tid, None, _cfg(tid))
+    return {"ok": True}
+
+
+def _intent_path(tid: str) -> Path:
+    """路徑只從專案登記組，不收前端路徑。"""
+    proj = next((p for p in _load_projects() if p["id"] == tid), None)
+    if not proj:
+        raise HTTPException(404, "找不到此專案")
+    return Path(proj["workspace"]) / "intent" / f"{proj['code']}.md"
+
+
+@app.get("/api/projects/{tid}/intent")
+def get_intent(tid: str):
+    path = _intent_path(tid)
+    if not path.exists():
+        raise HTTPException(404, f"intent 檔不存在：{path}")
+    md = path.read_text(encoding="utf-8-sig")
+    return {"form": intent_md.parse(md).model_dump(), "errors": rules.check_intent(md)}
+
+
+@app.put("/api/projects/{tid}/intent")
+def put_intent(tid: str, form: intent_md.IntentForm):
+    path = _intent_path(tid)
+    md = intent_md.render(form)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(md, encoding="utf-8")
+    return {"errors": rules.check_intent(md)}
+
+
+@app.post("/api/projects/{tid}/open-intent")
+def open_intent(tid: str):
+    """用本機預設程式開 intent 檔（單機工具，服務與瀏覽器在同一台）。"""
+    path = _intent_path(tid)
+    if not path.exists():
+        raise HTTPException(404, f"intent 檔不存在：{path}")
+    try:
+        os.startfile(path)
+    except OSError:  # .md 沒有關聯程式時改用記事本
+        subprocess.Popen(["notepad.exe", str(path)])
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{tid}")
+def delete_project(tid: str):
+    """移除專案登記與 checkpoint；專案目錄下已產出的 docs/sa/ 檔案不動。"""
+    with _lock:  # 與 _start 同一把鎖，刪除途中不會有人啟動這個專案
+        if _runs.get(tid, {}).get("running"):
+            raise HTTPException(409, "此專案正在執行，不能刪除")
+        projects = _load_projects()
+        if not any(p["id"] == tid for p in projects):
+            raise HTTPException(404, "找不到此專案")
+        PROJECTS_FILE.write_text(json.dumps([p for p in projects if p["id"] != tid], ensure_ascii=False, indent=1),
+                                 encoding="utf-8")
+        _saver.delete_thread(tid)
+        _runs.pop(tid, None)
     return {"ok": True}
 
 

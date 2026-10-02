@@ -1,6 +1,8 @@
 """SA Discovery 流程（M1）：entry_gate → ingest → skim → skim_review → classify_batch⟲ →
 gap_routing → gen_questions → questions_review → finalize。"""
 import json
+import re
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional, TypedDict
 
@@ -9,10 +11,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from . import config, ingest, rules
+from . import intent as intent_md
 from .deps import Deps
-from .schemas import ClassifyOut, DbJudgeOut, QuestionsOut, RoutingOut, SkimOut
+from .schemas import ClassifyOut, DbJudgeOut, IntentDraftOut, QuestionsOut, RoutingOut, SkimOut
 
-SUPPORTED = (".pptx", ".docx", ".xlsx")
+SUPPORTED = (".pptx", ".docx", ".xlsx", ".md", ".txt")
 
 
 class SAState(TypedDict, total=False):
@@ -65,11 +68,62 @@ def _json(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=1)
 
 
+def _squash(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def _render_intent(draft: IntentDraftOut, pages: dict[str, str]) -> str:
+    """模型給的引用逐字比對來源頁，找不到原文的不寫入正文，只留註解。"""
+
+    def quotes(items) -> str:
+        out = []
+        for q in items:
+            if q.ref in pages and _squash(q.text) and _squash(q.text) in _squash(pages[q.ref]):
+                out.append(f"> {q.text.strip()}（{q.ref}）")
+            else:
+                out.append(f"<!-- 已移除，在 {q.ref} 找不到原文：{q.text.strip()} -->")
+        return "\n".join(out)
+
+    texts = {"問題": draft.problem, "誰受影響": draft.affected, "期望結果": draft.expected, "約束": draft.constraints}
+    return intent_md.render(intent_md.IntentForm(
+        title=draft.title, proposer="", date=date.today().isoformat(), status="draft",
+        sections={k: intent_md.Section(text=quotes(v), confirmed=False) for k, v in texts.items()},
+        questions=[intent_md.Question(priority=q.priority, question=q.question, answer="") for q in draft.questions],
+        questions_confirmed=False, decisions="",
+    ))
+
+
 def build_graph(deps: Deps, checkpointer=None):
+    def draft_intent(state: SAState, intent: Path) -> None:
+        ids = ingest.source_ids(state["files"])
+        pages = []
+        for f, sid in zip(state["files"], ids):
+            if Path(f).exists() and f.lower().endswith(SUPPORTED):
+                pages += ingest.extract_pages(Path(f), sid)
+        if pages:
+            draft = deps.llm.ask("intent_draft", (
+                "本次任務：起草 intent 初稿（給需求提出者確認用，不是 SA 產出）。依下列來源頁填欄位：\n"
+                "1. problem／affected／expected／constraints 每條的 text 必須從來源逐字複製（可截片段，不可改寫、合併或翻譯），"
+                "ref 填該句所在頁 === 後面的 ref。\n"
+                "2. problem：現在做不到什麼或什麼事很痛；expected：做成之後看得到的差別，不放資料表、欄位名或實作方式；"
+                "affected：受影響的單位、模組或物件；constraints：不可動的東西、資料範圍、明確不做的事。\n"
+                "3. 來源沒有就給空陣列，不要湊。\n"
+                "4. questions：來源沒講清楚、動工前必須問提出者的問題。只有「不答就不能動工且答錯不可逆」才標 P0，其餘 P1。\n"
+                "5. title：一句話標題。\n\n" + "\n\n".join(_page_block(p) for p in pages)
+            ), IntentDraftOut)
+        else:
+            draft = IntentDraftOut(title="<一句話標題>", problem=[], affected=[], expected=[], constraints=[], questions=[])
+        intent.parent.mkdir(parents=True, exist_ok=True)
+        intent.write_text(_render_intent(draft, {p["ref"]: p["text"] for p in pages}), encoding="utf-8")
+
     # ---------- 1. 入口 Gate ----------
     def entry_gate(state: SAState) -> dict:
         ws = Path(state["workspace"])
         intent = ws / "intent" / f"{state['code']}.md"
+        # interrupt 續跑時本節點會從頭重跑；檔案已存在就不再起草，不會蓋掉使用者改過的內容
+        drafted = not intent.exists()
+        if drafted:
+            draft_intent(state, intent)
         payload = {
             "step": "entry_gate",
             "source_change_check": "SOURCE_CHANGE_CHECK: MANUAL_REQUIRED",
@@ -78,6 +132,7 @@ def build_graph(deps: Deps, checkpointer=None):
                 for f in state["files"]
             ],
             "intent_path": str(intent),
+            "intent_drafted": drafted,
             "error": None,
         }
         while True:
@@ -85,8 +140,8 @@ def build_graph(deps: Deps, checkpointer=None):
             errors = []
             if not intent.exists():
                 errors.append(f"intent 檔不存在：{intent}")
-            if not ans.get("intent_p0_answered"):
-                errors.append("intent 的 P0 未確認全部答完")
+            else:
+                errors += rules.check_intent(intent.read_text(encoding="utf-8-sig"))
             if not str(ans.get("confirmer", "")).strip():
                 errors.append("缺確認人")
             if not str(ans.get("date", "")).strip():
@@ -97,7 +152,7 @@ def build_graph(deps: Deps, checkpointer=None):
                 if not Path(f).exists():
                     errors.append(f"來源檔不存在：{f}")
                 elif not f.lower().endswith(SUPPORTED):
-                    errors.append(f"只支援 pptx／docx／xlsx：{f}")
+                    errors.append(f"只支援 pptx／docx／xlsx／md／txt：{f}")
             if not errors:
                 return {"gate": {k: ans[k] for k in ("confirmer", "date", "env")}}
             payload = {**payload, "error": errors}
@@ -128,6 +183,8 @@ def build_graph(deps: Deps, checkpointer=None):
                         warnings.append(f"{sid} 轉 PNG 失敗，只用文字：{e}")
             elif snap.suffix.lower() == ".xlsx":
                 pp = ingest.xlsx_pages(snap, sid)
+            elif snap.suffix.lower() in (".md", ".txt"):
+                pp = ingest.text_pages(snap, sid)
             else:
                 pp = ingest.docx_pages(snap, sid)
             pages += pp

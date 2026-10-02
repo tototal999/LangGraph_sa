@@ -64,3 +64,42 @@ def guard_sql(sql: str, limit: int) -> str:
     if not re.search(r"\blimit\s+\d+\s*$", s, re.I):
         s = f"{s} LIMIT {limit}"
     return s
+
+
+# ---------- intent 入口檢查 ----------
+INTENT_PENDING = "<!-- 待確認 -->"
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_ITEM = re.compile(r"^\s*\d+\.\s")
+_P0_ITEM = re.compile(r"^\s*\d+\.\s*\[P0\]")
+_ANSWER = re.compile(r"^\s*答\s*[:：]\s*\S")
+
+
+def _sections(md: str) -> dict[str, list[str]]:
+    secs: dict[str, list[str]] = {}
+    cur = None
+    for line in md.splitlines():
+        if line.startswith("## "):
+            cur = line[3:].strip()
+            secs[cur] = []
+        elif cur is not None:
+            secs[cur].append(line)
+    return secs
+
+
+def check_intent(md: str) -> list[str]:
+    """待確認標記已刪、「問題」「期望結果」有內容、每題 [P0] 下一行起有非空的「答：」。註解內文字不算內容。"""
+    errors = []
+    if (n := md.count(INTENT_PENDING)):
+        errors.append(f"intent 還有 {n} 處「待確認」標記未刪")
+    secs = _sections(_COMMENT.sub("", md))
+    for name in ("問題", "期望結果"):
+        if not "".join(secs.get(name, [])).strip():
+            errors.append(f"intent 的「{name}」是空的")
+    items: list[list] = []  # [題目, 是否 P0, 是否已答]
+    for line in secs.get("待答問題", []):
+        if _ITEM.match(line):
+            items.append([line.strip(), bool(_P0_ITEM.match(line)), False])
+        elif items and _ANSWER.match(line):
+            items[-1][2] = True
+    errors += [f"P0 未答：{q}" for q, p0, answered in items if p0 and not answered]
+    return errors

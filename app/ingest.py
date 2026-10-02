@@ -78,6 +78,20 @@ def docx_pages(path: Path, src_id: str) -> list[dict]:
     for t in doc.tables:
         for row in t.rows:
             lines.append(" | ".join(c.text.strip() for c in row.cells))
+    return _line_pages(lines, path, src_id)
+
+
+def text_pages(path: Path, src_id: str) -> list[dict]:
+    """md／txt：非空行每 DOCX_PARAS_PER_PAGE 行一頁，ref 格式同 docx。先試 UTF-8，失敗改 cp950（Big5）。"""
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp950", errors="replace")
+    return _line_pages([ln.strip() for ln in text.splitlines() if ln.strip()], path, src_id)
+
+
+def _line_pages(lines: list[str], path: Path, src_id: str) -> list[dict]:
     pages = []
     for n, start in enumerate(range(0, max(len(lines), 1), DOCX_PARAS_PER_PAGE), start=1):
         pages.append({
@@ -148,3 +162,15 @@ def snapshot(files: list[str], run_dir: Path) -> list[Path]:
         shutil.copy2(f, dst)
         out.append(dst)
     return out
+
+
+def extract_pages(path: Path, src_id: str) -> list[dict]:
+    """只抽文字（不轉 PNG），供 intent 起草用；ref 與 ingest 節點一致。"""
+    suffix = path.suffix.lower()
+    if suffix == ".pptx":
+        return pptx_pages(path, src_id)
+    if suffix == ".xlsx":
+        return xlsx_pages(path, src_id)
+    if suffix in (".md", ".txt"):
+        return text_pages(path, src_id)
+    return docx_pages(path, src_id)

@@ -1,6 +1,6 @@
-# SA Assistant
+# SA Agent
 
-把需求簡報（`.pptx`）或需求文件（`.docx`／`.xlsx`）跑過 `system-analysis` skill 的 Discovery 流程，
+把需求簡報（`.pptx`）或需求文件（`.docx`／`.xlsx`／`.md`／`.txt`）跑過 `system-analysis` skill 的 Discovery 流程，
 產出 `SA-page-index.md`、`SA-evidence.yaml`、`SA-questions.md` 與 `SA-questions_v1.docx`。
 
 單機、少數內部人員使用。本機 FastAPI + 瀏覽器操作，不打包 EXE。
@@ -14,7 +14,7 @@ FastAPI app/main.py               啟動／續跑 graph（背景執行緒），�
       ↓
 LangGraph app/graph.py            節點順序、interrupt 暫停、SqliteSaver 存檔
       ↓ 每個節點內部
-codex CLI (app/llm.py)            skim、五分類、DB 查證 SQL、出題（gpt-6-luna，effort max）
+codex CLI 或 claude CLI (app/llm.py)  intent 起草、skim、五分類、DB 查證 SQL、出題（建專案時選，預設 Claude Sonnet 5.5；codex gpt-6.1-luna effort max）
 一般程式碼                        ID 編號、計數器、must_resolve_before 推導、檔案輸出
 Node 腳本（system-analysis skill）gen-questions-docx.js、validate-evidence.js
 query.py                          EBS SQLite 快照查詢
@@ -27,8 +27,8 @@ SA 規則不在本專案另寫一份：執行時讀 `~/.claude/skills/system-ana
 
 | # | 節點 | 內容 | 人工介入 |
 |---|---|---|---|
-| 1 | `entry_gate` | 確認人、日期、來源檔、PROD/TEST；`intent/<代號>.md` 必須存在 | 填表確認 |
-| 2 | `ingest` | 建 `docs/sa/run-N/`，複製 snapshot，抽文字（pptx 每頁、docx 每 30 段、xlsx 每工作表一頁），pptx 每頁轉 PNG | 材料損壞即停止 |
+| 1 | `entry_gate` | intent 不存在先由所選 LLM 起草；確認人、日期、來源檔、PROD/TEST；intent 待確認標記已刪、P0 都有「答：」 | 填表確認 |
+| 2 | `ingest` | 建 `docs/sa/run-N/`，複製 snapshot，抽文字（pptx 每頁、docx 每 30 段、xlsx 每工作表一頁、md／txt 每 30 行），pptx 每頁轉 PNG | 材料損壞即停止 |
 | 3 | `skim` | 全篇一次，產 `SA-page-index.md` 與跑／不跑判斷 | 確認是否跑 Discovery |
 | 4 | `classify_batch` | 每 10 頁一批五分類，迴圈到最後一批 | 無 |
 | 5 | `gap_routing` | unknown 分 db/human/defer；db 類用 `query.py` 查快照 | 無 |
@@ -62,18 +62,23 @@ cd C:\app\sa; $env:SA_EFFORT="low"; .\start.bat
 
 ## 使用
 
-1. 專案目錄準備 `intent\<代號>.md`（入口 Gate 要求存在）與來源檔。
-2. 「新增分析」：專案目錄必須是已存在的完整路徑；來源檔每行一個完整路徑。
-3. 入口 Gate：填確認人、選 PROD/TEST、勾選 intent P0 已答完。
+1. 專案目錄準備來源檔；`intent\<代號>.md` 不存在時，建專案會由所選 LLM 依來源檔自動起草。
+2. 「新增分析」：專案目錄必須是已存在的完整路徑；來源檔每行一個完整路徑；選分析用的 LLM（預設 Claude）。
+3. 入口 Gate：在 intent 表單逐段勾「已確認」、補「問題」與「期望結果」、P0 每題填答案（P0 不可刪除，
+   判斷錯了先改成 P1 才能刪）；填確認人、選 PROD/TEST，按「儲存 intent 並確認，開始」。
+   確認人與 DB 環境記在瀏覽器，下次自動帶出。要自由編輯可按「用編輯器開檔」。
 4. skim 結果：確認跑或不跑 Discovery（可推翻建議）。
 5. 問題單預覽：核可產 v1 docx，或填意見重新產生。
 6. 任一 checkpoint 可「從這裡重跑」；節點失敗時按「重跑失敗的節點」。
+7. 建錯的專案按狀態區的「刪除專案」：移除專案登記與 checkpoint，專案目錄下已產出的檔案保留；執行中不能刪。
 
 產出在 `<專案目錄>\docs\sa\run-N\`。
 
 ## 設定
 
-`app/config.py`：skill 路徑、`query.py` 路徑、codex 路徑、模型與 effort（環境變數 `SA_MODEL`／`SA_EFFORT` 可覆寫）、checkpoint DB 位置。
+`app/config.py`：skill 路徑、`query.py` 路徑、codex 與 claude 執行檔路徑、模型與 effort
+（環境變數 `SA_MODEL`／`SA_EFFORT`／`SA_CLAUDE_MODEL` 可覆寫）、checkpoint DB 位置。
+UI 配色沿用 `C:\auto_to_excel_MA\webapp\static\theme.css` 的 SUNON_STYLE。
 LangSmith 追蹤預設關閉（不設 `LANGCHAIN_TRACING_V2`），資料不送第三方。
 
 ## 測試
@@ -93,10 +98,15 @@ M1 開發中。詳細規格見 [docs/spec.md](docs/spec.md)。
 
 | 項目 | 狀態 |
 |---|---|
-| 流程測試（假 LLM，8 項） | 已驗證：8 passed |
+| 流程測試（假 LLM，11 項） | 已驗證：11 passed |
 | codex 實呼叫 skim／五分類 schema | 已驗證（effort low） |
 | UI 實跑：Gate → ingest → skim（xlsx 範例） | 已驗證，skim 正確判定不跑 Discovery |
+| Claude（Sonnet 5.5）實呼叫 intent 起草 | 已驗證（隔離目錄，md 來源） |
 | UI 實跑：五分類 → DB 查證 → 出題 → docx | 未驗證 |
+| Claude 讀 pptx 截圖、Claude 跑完整 Discovery | 未驗證 |
 | 真實 EBS 專案驗收（effort max，門檻 75/100） | 未驗證 |
 
-已知限制：codex 必須以 `--ignore-user-config` 執行（使用者 `config.toml` 會讓 codex 啟動時 1GB 配置失敗）。
+已知限制：
+- codex 必須以 `--ignore-user-config` 執行（使用者 `config.toml` 會讓 codex 啟動時 1GB 配置失敗）。
+- claude 直接呼叫 `claude.exe`，不經 `claude.cmd`（cmd.exe 會弄壞 JSON 引號）。
+- intent 表單存檔會依固定格式重產整份檔案，表單以外的自訂內容（小標題、自寫註解）會消失。
