@@ -12,7 +12,7 @@ ID 編號、`must_resolve_before` 推導都靠模型自己記，容易漂移。
 一個本機網頁工具。SA 選定專案目錄與來源檔後，工具依固定流程逐步執行，在需要人判斷的點
 暫停等確認；每一步完成就存檔，關掉重開可從中斷處續跑，也可以回到任一步修正後只從那裡重跑。
 AI 只做語意判斷（摘要、分類、寫查詢、出題），編號、計數、推導、檔案輸出、DB 查詢執行由程式碼
-處理；產出檔案格式與 skill 一致，並用 skill 自己的 validator 與 docx 產生器驗證與輸出。
+處理；產出檔案格式與 skill 一致，並用 skill 自己的 validator 驗證；問題單改為 html＋md（使用者決定，不用 docx）。
 
 ## User Stories
 
@@ -42,9 +42,10 @@ AI 只做語意判斷（摘要、分類、寫查詢、出題），編號、計�
 24. As an SA, I want human 類 unknown 轉成 `SA-questions.md` 題目，Q-id 由程式連號，so that 題號永不重編。
 25. As an SA, I want 題目的 priority、reversibility、blocked_artifacts 由 unknown 帶入，so that 技術分類不被模型改寫。
 26. As an SA, I want `reversibility: hard` 的題目強制 `recommended_default: null`，so that 不可逆題不出現建議值。
-27. As an SA, I want 對外欄位含技術物件名（全大寫底線識別字）時工具要求模型改寫一次、仍含就停止，so that docx 不外流物件名。
-28. As an SA, I want 在產 docx 前預覽 `SA-questions.md`，so that 我能在對外前把關。
-29. As an SA, I want docx 由 `gen-questions-docx.js` 產生，so that 排版與規則檢查與 skill 一致。
+27. As an SA, I want 對外欄位含技術物件名（全大寫底線識別字）時工具要求模型改寫一次、仍含就停止，so that 對外問題單不外流物件名。
+28. As an SA, I want 在產問題單前預覽 `SA-questions.md`，so that 我能在對外前把關。
+29. As an SA, I want 問題單產成 `SA-questions_v<輪次>.html`／`.md`，產生前用程式檢查 Q-id 重複、不可逆題不得有建議預設、對外欄位不得含技術物件名（原 gen-questions-docx.js 的三項檢查），so that 不用 Word 也守住同樣的規則。
+29a. As an SA, I want 在「回填答案」頁逐題填答案（已回答／延後／仍待問，P0 不可延後），存檔後程式依 gate-and-handoff.md 回填 evidence（resolution、status、`SRC-ANS#Q-NNN`、round=2；答案改回待問時 material_change_count +1）、重跑 validator、仍 open 的題目產成 v2（Q-id 不重編、沒有 v3），so that 收到答案後能重判 GATE。現況查證題（resolve_by=db）人工答案只記錄、維持 open，因 validator 規定只能以 SRC-DB# 結案。
 30. As an SA, I want 產出後自動跑 `validate-evidence.js` 並顯示 exit code 意義，so that 我知道結構是否正確、GATE 是否 BLOCKED。
 31. As an SA, I want 每一步完成都存 checkpoint，so that 關掉程式重開可以續跑。
 32. As an SA, I want 看到每個 checkpoint 的清單，so that 我知道流程走到哪。

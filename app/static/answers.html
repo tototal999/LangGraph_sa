@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回填答案 · SA Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>SA Agent</h1>
+  <span class="sub">回填答案（第二輪）</span>
+</header>
+<main class="page">
+  <section>
+    <div class="status-head"><h2>專案</h2><span id="p-name"></span></div>
+    <div class="note">
+      把需求方對問題單的回覆逐題填進來。每題選一種處理：<b>已回答</b>（填答案）、<b>延後</b>（填原因或延到哪個階段；P0 不能延後）、<b>仍待問</b>（還沒有答案）。<br>
+      會擋出關的<b>衝突</b>（來源彼此矛盾）列在題目上方，釐清以哪邊為準後選<b>已釐清</b>並寫下理由；衝突不能延後。<br>
+      按「存檔並重新驗證」後，程式會把答案寫進分析證據、重跑檢查，並把還沒解決的題目另外產成 v2 問題單。v2 之後沒有 v3：P0 仍沒答案就要另外開查證（spike）。
+    </div>
+  </section>
+  <div id="qs" class="col"><section class="muted">載入問題單…</section></div>
+</main>
+<div class="savebar">
+  <div id="sum" class="note"></div>
+  <div class="actions"><span id="saved" class="muted"></span><button onclick="save()">存檔並重新驗證</button></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opt });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
+const current = new URLSearchParams(location.search).get("id");
+const ACTIONS = [["answered", "已回答"], ["deferred", "延後"], ["pending", "仍待問"]];
+const PLACEHOLDER = { answered: "需求方的回答（可點上面的選項帶入）", deferred: "延後原因或延到哪個階段", pending: "" };
+const CON_PLACEHOLDER = "以哪一邊為準、理由與誰確認的";
+let QUESTIONS = [], CONFLICTS = [], dirty = false;
+
+async function load() {
+  try {
+    const r = await api(`/api/projects/${current}/answers`);
+    QUESTIONS = r.questions;
+    CONFLICTS = r.conflicts || [];
+    $("p-name").textContent = r.project;
+    document.title = `回填答案 · ${r.project}`;
+    const order = { P0: 0, P1: 1, P2: 2 };
+    const sorted = [...QUESTIONS].sort((a, b) => (order[a.priority] ?? 9) - (order[b.priority] ?? 9));
+    const cons = CONFLICTS.length ? `<section><h2>衝突 <span class="count">${CONFLICTS.length}</span></h2>
+      <div class="muted">來源彼此矛盾、會擋出關的項目。</div></section>` + CONFLICTS.map((c) => conHtml(c, r.answers[c.id])).join("") : "";
+    const lock = r.v2_issued ? `<section><div class="alert">v2 問題單已標記為已發出，第二輪已結束，這頁只能檢視、不能再存檔。</div></section>` : "";
+    $("qs").innerHTML = lock + (r.result ? resultHtml(r.result) : "") + cons
+      + (CONFLICTS.length ? `<section><h2>題目 <span class="count">${QUESTIONS.length}</span></h2></section>` : "")
+      + sorted.map((q) => cardHtml(q, r.answers[q.id])).join("");
+    if (r.v2_issued) {
+      document.querySelectorAll("#qs input, #qs textarea, #qs button.opt").forEach((el) => { el.disabled = true; });
+      document.querySelector(".savebar button").disabled = true;
+    }
+    refreshAll();
+  } catch (e) { $("qs").innerHTML = `<section><div class="alert">${esc(e.message)}</div></section>`; }
+}
+
+function cardHtml(q, a) {
+  a = a || { action: "pending", answer: "" };
+  const p0 = q.priority === "P0";
+  const db = q.resolve_by === "db";
+  const opts = Object.entries(q.options || {}).map(([k, v]) =>
+    `<li><button type="button" class="opt" onclick="pickOption('${esc(q.id)}', this)" data-text="${esc(k + ". " + v)}">${esc(k)}. ${esc(v)}</button></li>`).join("");
+  return `<section class="qcard ${p0 ? "p0" : ""}" data-id="${esc(q.id)}">
+    <div class="status-head"><span class="mono muted">${esc(q.id)}</span><span class="pill ${p0 ? "err" : ""}">${esc(q.priority)}</span>
+      ${db ? `<span class="pill wait" title="此題對應簡報上的現況陳述，validator 規定只能靠 DB 查證結案">現況查證題</span>` : ""}
+      <span class="mono muted push">${esc(q.unknown_id)}</span></div>
+    <div class="qtitle">${esc(q.question)}</div>
+    <div class="muted">為什麼要問：${esc(q.why_it_matters_business)}${q.owner ? `　請誰回答：${esc(q.owner)}` : ""}</div>
+    ${opts ? `<ul class="optlist">${opts}</ul>` : ""}
+    ${db ? `<div class="muted">現況查證題：人工答案會記錄下來，但這題維持「待查證」，要靠 DB 查證才能結案，會留在 v2。</div>` : ""}
+    <div class="actions seg" role="radiogroup" aria-label="處理方式">${ACTIONS.map(([k, t]) => {
+      const disabled = k === "deferred" && p0;
+      return `<label class="segopt ${disabled ? "disabled" : ""}"><input type="radio" name="act-${esc(q.id)}" value="${k}" ${a.action === k ? "checked" : ""} ${disabled ? "disabled" : ""}>${t}</label>`;
+    }).join("")}${p0 ? `<span class="muted">P0 不能延後</span>` : ""}</div>
+    <textarea class="ans" rows="2" aria-label="答案">${esc(a.answer)}</textarea>
+  </section>`;
+}
+
+function conHtml(c, a) {
+  a = a || { action: "pending", answer: "" };
+  const acts = [["answered", "已釐清"], ["pending", "仍待問"]];
+  return `<section class="qcard con" data-id="${esc(c.id)}">
+    <div class="status-head"><span class="mono muted">${esc(c.id)}</span><span class="pill err">衝突</span>
+      <span class="mono muted push">${esc((c.source_refs || []).join("、"))}</span></div>
+    <div class="qtitle">${esc(c.description)}</div>
+    <div class="actions seg" role="radiogroup" aria-label="處理方式">${acts.map(([k, t]) =>
+      `<label class="segopt"><input type="radio" name="act-${esc(c.id)}" value="${k}" ${a.action === k ? "checked" : ""}>${t}</label>`).join("")}
+      <span class="muted">衝突不能延後</span></div>
+    <textarea class="ans" rows="2" aria-label="釐清結果">${esc(a.answer)}</textarea>
+  </section>`;
+}
+
+function pickOption(id, btn) {
+  const card = document.querySelector(`.qcard[data-id="${CSS.escape(id)}"]`);
+  card.querySelector('input[value="answered"]').checked = true;
+  card.querySelector(".ans").value = btn.dataset.text;
+  markDirty();
+}
+
+function collect() {
+  const out = {};
+  document.querySelectorAll(".qcard").forEach((c) => {
+    out[c.dataset.id] = { action: c.querySelector("input[type=radio]:checked")?.value || "pending", answer: c.querySelector(".ans").value };
+  });
+  return out;
+}
+
+function refreshAll() {
+  const ans = collect();
+  let p0 = 0, p0Done = 0, done = 0, missing = 0, conDone = 0;
+  document.querySelectorAll(".qcard").forEach((c) => {
+    const a = ans[c.dataset.id];
+    const ta = c.querySelector(".ans");
+    ta.hidden = a.action === "pending";
+    const isCon = c.classList.contains("con");
+    ta.placeholder = isCon ? CON_PLACEHOLDER : PLACEHOLDER[a.action];
+    const empty = a.action !== "pending" && !a.answer.trim();
+    c.classList.toggle("todo", empty);
+    if (empty) missing++;
+    const isP0 = c.classList.contains("p0");
+    if (isP0) p0++;
+    if (a.action !== "pending" && !empty) { if (isCon) conDone++; else done++; if (isP0) p0Done++; }
+  });
+  $("sum").textContent = `已處理 ${done}／${QUESTIONS.length} 題；P0 已回答 ${p0Done}／${p0} 題`
+    + (CONFLICTS.length ? `；衝突已釐清 ${conDone}／${CONFLICTS.length} 筆` : "")
+    + (missing ? `；有 ${missing} 項選了已回答、已釐清或延後但沒填內容` : "");
+  $("sum").className = "note" + (p0Done === p0 && conDone === CONFLICTS.length && (p0 || CONFLICTS.length) && !missing ? " ok" : "");
+}
+
+function markDirty() { dirty = true; $("saved").textContent = "未儲存"; refreshAll(); }
+document.addEventListener("input", (e) => { if (e.target.closest(".qcard")) markDirty(); });
+document.addEventListener("change", (e) => { if (e.target.closest(".qcard")) markDirty(); });
+
+function resultHtml(r) {
+  const v = r.validator;
+  const pass = v.code === 0;
+  const doc = r.doc?.html ? `v2 問題單：<span class="mono">${esc(r.doc.html)}</span>` : esc(r.doc?.output || "");
+  return `<section id="result"><h2>上次驗證結果</h2>
+    <div class="${pass ? "note ok" : "alert"}">${pass ? "PASS：P0 與衝突都已解決，可以進下一階段（寫規格）。" : `${esc(v.meaning)}：還有未解的 P0 或衝突，見下方輸出。`}</div>
+    <div class="muted">仍未解決 ${r.remaining} 題。${doc}</div>
+    <details><summary>validator 輸出</summary><pre>${esc(v.output)}</pre></details></section>`;
+}
+
+async function save() {
+  try {
+    const r = await api(`/api/projects/${current}/answers`, { method: "PUT", body: JSON.stringify({ answers: collect() }) });
+    dirty = false;
+    $("saved").textContent = "已儲存並驗證 " + new Date().toLocaleTimeString();
+    const box = $("result");
+    if (box) box.outerHTML = resultHtml(r); else $("qs").insertAdjacentHTML("afterbegin", resultHtml(r));
+    $("result").scrollIntoView({ behavior: "smooth" });
+  } catch (e) { alert(e.message); }
+}
+window.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } });
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+load();
+</script>
+</body>
+</html>

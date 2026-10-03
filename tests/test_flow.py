@@ -204,10 +204,117 @@ def test_full_flow(ws):
     assert hard["blocked_artifacts"] == ["data_model", "retry_mechanism"]
 
     res = st["result"]
-    assert res["docx"]["code"] == 0, res["docx"]["output"]
-    assert (run_dir / "SA-questions_v1.docx").exists()
+    assert res["doc"]["code"] == 0, res["doc"]["output"]
+    html = (run_dir / "SA-questions_v1.html").read_text(encoding="utf-8")
+    assert "Q-001" in html and "Q-002" in html and (run_dir / "SA-questions_v1.md").exists()
     # P0 仍 open → 結構正確但 GATE BLOCKED
     assert res["validator"]["code"] == 2, res["validator"]["output"]
+
+    # ---------- 第二輪：回填答案 ----------
+    from app import round2
+    from app.graph import run_validator
+    attempt = run_dir / "attempt-1"
+    validate = lambda p: run_validator(Deps(llm=None, run_sql=None, run_node=run_node, render_png=None), p)
+    A = round2.Answer
+    q_of = {q["unknown_id"]: q["id"] for q in qs}
+    assert round2.validate_answers(qs, [], {q_of["UNK-002"]: A(action="deferred", answer="下期")}) == [f"{q_of['UNK-002']}：P0 不可延後"]
+
+    answers = {qid: A(action="answered", answer="要擋出貨") for qid in q_of.values()}
+    r2 = round2.run(attempt, run_dir, "QA 測試", answers, validate)
+    ev2 = yaml.safe_load((attempt / "SA-evidence.yaml").read_text(encoding="utf-8"))
+    units = {u["id"]: u for u in ev2["unknowns"]}
+    assert ev2["provenance"]["round"] == 2
+    for uid, qid in q_of.items():
+        u = units[uid]
+        assert f"SRC-ANS#{qid}" in u["source_refs"]
+        if u["resolve_by"] == "db":  # 現況查證題：人工答案只記錄，維持 open
+            assert u["status"] == "open" and u["resolution"].startswith("人工回覆")
+        else:
+            assert u["status"] == "resolved" and u["resolution"] == "要擋出貨"
+    # validator 以檔案為準：P0 仍 open，或 conflict 仍 open 且有 must_resolve_before → BLOCKED
+    blocked = any(u.get("priority") == "P0" and u["status"] == "open" for u in ev2["unknowns"]) or \
+        any(c["status"] == "open" and c.get("must_resolve_before") for c in ev2.get("conflicts", []))
+    assert blocked  # fixture 有一筆 open conflict（CON-001），回填答案不會解掉它
+    assert r2["validator"]["code"] == 2, r2["validator"]["output"]
+    # v2 只列仍 open 的題，Q-id 不重編
+    left = [q_of[u] for u in q_of if units[u]["status"] == "open"]
+    assert r2["remaining"] == len(left)
+    if left:
+        v2 = (run_dir / "SA-questions_v2.html").read_text(encoding="utf-8")
+        assert all(q in v2 for q in left) and all(q not in v2 for q in q_of.values() if q not in left)
+    # 已回答改回待問＝推翻答案，material_change_count +1；同一份答案重複套用結果不變
+    hard_q = q_of["UNK-002"]
+    round2.run(attempt, run_dir, "QA 測試", {**answers, hard_q: A(action="pending")}, validate)
+    ev3 = yaml.safe_load((attempt / "SA-evidence.yaml").read_text(encoding="utf-8"))
+    u2 = next(u for u in ev3["unknowns"] if u["id"] == "UNK-002")
+    assert u2["status"] == "open" and u2["resolution"] is None and f"SRC-ANS#{hard_q}" not in u2["source_refs"]
+    assert ev3["provenance"]["material_change_count"] == 1
+    round2.run(attempt, run_dir, "QA 測試", {**answers, hard_q: A(action="pending")}, validate)
+    ev4 = yaml.safe_load((attempt / "SA-evidence.yaml").read_text(encoding="utf-8"))
+    assert ev4["provenance"]["material_change_count"] == 1
+
+    # ---------- 衝突：在回填頁釐清 ----------
+    con = round2.load_conflicts(ev4)
+    assert [c["id"] for c in con] == ["CON-001"]
+    assert round2.validate_answers(qs, con, {"CON-001": A(action="deferred", answer="下期")}) == ["CON-001：衝突不可延後"]
+    assert round2.validate_answers(qs, con, {"CON-001": A(action="answered", answer=" ")}) == ["CON-001：已釐清要填以哪邊為準與理由"]
+    r5 = round2.run(attempt, run_dir, "QA 測試", {**answers, "CON-001": A(action="answered", answer="以 p11 拉取為準")}, validate)
+    ev5 = yaml.safe_load((attempt / "SA-evidence.yaml").read_text(encoding="utf-8"))
+    c1 = ev5["conflicts"][0]
+    assert c1["status"] == "resolved" and c1["resolution"] == "以 p11 拉取為準" and "SRC-ANS#CON-001" in c1["source_refs"]
+    p0_open = any(u.get("priority") == "P0" and u["status"] == "open" for u in ev5["unknowns"])
+    assert r5["validator"]["code"] == (2 if p0_open else 0), r5["validator"]["output"]
+    # 釐清後改回待問＝推翻，計數 +1，來源仍保留原本兩頁
+    round2.run(attempt, run_dir, "QA 測試", answers, validate)
+    ev6 = yaml.safe_load((attempt / "SA-evidence.yaml").read_text(encoding="utf-8"))
+    c1 = ev6["conflicts"][0]
+    assert c1["status"] == "open" and c1["resolution"] is None and c1["source_refs"] == [ref(3), ref(11)]
+    assert ev6["provenance"]["material_change_count"] == 2
+
+    # ---------- 已發出：issued/ 有存檔就不得重產 ----------
+    from app import qdoc
+    assert qdoc.write(qs, 1, "QA 測試", run_dir)["code"] == 0  # 未發出可重產覆蓋
+    qdoc.issue(run_dir, 1)
+    assert (run_dir / "issued" / "SA-questions_v1.html").exists()
+    blocked_doc = qdoc.write(qs, 1, "QA 測試", run_dir)
+    assert blocked_doc["code"] == 1 and "已發出" in blocked_doc["output"]
+    with pytest.raises(ValueError):
+        qdoc.issue(run_dir, 1)
+    if left:  # v2 發出後回填頁不能再存檔，evidence 不變
+        qdoc.issue(run_dir, 2)
+        before = (attempt / "SA-evidence.yaml").read_text(encoding="utf-8")
+        r7 = round2.run(attempt, run_dir, "QA 測試", {**answers, "CON-001": A(action="answered", answer="x")}, validate)
+        assert r7["ok"] is False and "已發出" in r7["errors"][0]
+        assert (attempt / "SA-evidence.yaml").read_text(encoding="utf-8") == before
+
+
+def test_round2_edge_cases(tmp_path):
+    from app import round2
+    A = round2.Answer
+    # 現況查證題先延後再改已回答 → 回到 open，留在 v2
+    ev = {"unknowns": [{"id": "UNK-009", "resolve_by": "db", "status": "deferred", "resolution": "延後：下期",
+                        "source_refs": ["SRC-ANS#Q-009"]}], "conflicts": []}
+    q9 = [{"id": "Q-009", "unknown_id": "UNK-009", "priority": "P1"}]
+    round2.apply(ev, q9, {"Q-009": A(action="answered", answer="有")})
+    assert ev["unknowns"][0]["status"] == "open" and round2.remaining(q9, ev) == q9
+
+    # 有未解題目產了 v2 → 之後全部處理完 → 過時的 v2 要刪掉，不能被發出
+    run_dir, attempt = tmp_path / "run-1", tmp_path / "run-1" / "attempt-1"
+    attempt.mkdir(parents=True)
+    q = {"id": "Q-001", "unknown_id": "UNK-001", "priority": "P1", "question": "要不要擋出貨？",
+         "why_it_matters_business": "影響出貨", "reversibility": "soft"}
+    (attempt / "SA-questions.md").write_text("```yaml\n" + yaml.safe_dump([q], allow_unicode=True) + "```\n", encoding="utf-8")
+    (attempt / "SA-evidence.yaml").write_text(yaml.safe_dump(
+        {"unknowns": [{"id": "UNK-001", "resolve_by": "human", "status": "open", "resolution": None}], "conflicts": []},
+        allow_unicode=True), encoding="utf-8")
+    ok = lambda p: {"code": 0}
+    assert round2.run(attempt, run_dir, "P", {"Q-001": A(action="pending")}, ok)["remaining"] == 1
+    assert (run_dir / "SA-questions_v2.html").exists()
+    r = round2.run(attempt, run_dir, "P", {"Q-001": A(action="answered", answer="要")}, ok)
+    assert r["remaining"] == 0 and not (run_dir / "SA-questions_v2.html").exists() and not (run_dir / "SA-questions_v2.md").exists()
+    from app import qdoc
+    with pytest.raises(ValueError):
+        qdoc.issue(run_dir, 2)
 
 
 def test_missing_intent_is_drafted_and_gated(ws):
@@ -370,3 +477,15 @@ def test_intent_form_roundtrip():
     assert rules.check_intent(im.render(f)) == []
     f.questions[0].answer = ""
     assert rules.check_intent(im.render(f)) == ["P0 未答：1. [P0] 管理員可否查看 私人案例？"]
+
+
+def test_qdoc_check():
+    from app import qdoc
+    ok = {"id": "Q-001", "priority": "P0", "reversibility": "hard", "question": "要不要擋出貨？",
+          "why_it_matters_business": "影響出貨", "options": {"A": "要"}, "recommended_default": None, "default_reason": None}
+    assert qdoc.check([ok]) == []
+    bad = [ok, {**ok, "recommended_default": "A", "question": "要不要改 PO_HEADERS_ALL？"}]
+    errs = qdoc.check(bad)
+    assert "Q-id 重複：Q-001" in errs
+    assert any("不可逆題不得有建議預設" in e for e in errs)
+    assert any("PO_HEADERS_ALL" in e for e in errs)

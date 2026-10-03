@@ -61,6 +61,7 @@ async function loadProjects() {
     return `<div class="proj ${p.id === current ? "active" : ""}" tabindex="0" onclick="select('${p.id}')" onkeydown="if(event.key==='Enter')select('${p.id}')">
       <span class="dot ${cls}"></span><span class="name">${esc(p.name)} <span class="muted mono">${esc(p.code)}</span></span>
       <span class="meta">${esc(text)} · ${esc(p.llm_label)}</span>
+      ${p.id === current && !p.running ? `<button class="danger small proj-del" onclick="event.stopPropagation(); removeProject()">刪除專案</button>` : ""}
     </div>`;
   }).join("") : `<span class="muted">尚無專案</span>`;
 }
@@ -83,7 +84,10 @@ async function refresh() {
   if (!current) return;
   const s = await api(`/api/projects/${current}`);
   const hist = await api(`/api/projects/${current}/history`);
-  $("detail").innerHTML = statusHtml(s) + interruptHtml(s) + outputsHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
+  $("detail").innerHTML = `<div class="cardbar"><button class="secondary small" onclick="setAllCollapsed(false)" title="全部展開">＋ 全部展開</button>`
+    + `<button class="secondary small" onclick="setAllCollapsed(true)" title="全部收起">－ 全部收起</button></div>`
+    + statusHtml(s) + interruptHtml(s) + nextStepsHtml(s) + outputsHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
+  makeCollapsible($("detail"));
   if (s.interrupt?.step === "entry_gate" && !s.run.running) loadIntentStatus();
   if (s.run.running) timer = setTimeout(refresh, 2000);
 }
@@ -92,7 +96,7 @@ async function refresh() {
 const NODE_LABELS = {
   entry_gate: "入口確認", ingest: "讀取來源", skim: "全篇速讀", skim_review: "確認是否分析",
   classify_batch: "五分類", gap_routing: "缺口分流＋DB 查證", gen_questions: "產生問題單",
-  questions_review: "審核問題單", finalize: "產出 Word＋驗證",
+  questions_review: "審核問題單", finalize: "產出問題單＋驗證",
 };
 function flowHtml(s) {
   const r = s.run;
@@ -104,19 +108,43 @@ function flowHtml(s) {
   return `<ol class="flow">${NODES.map((n, i) => {
     const state = i >= skipFrom ? "skipped" : (finished || (now >= 0 && i < now)) ? "done" : i === now ? "now" : "";
     const cls = [GATES.has(n) ? "gate" : "", state, state === "now" && r.running ? "running" : ""].join(" ");
-    const tip = GATES.has(n) ? "（等你確認）" : "";
-    return `<li class="${cls}" title="${n}${tip}${state === "skipped" ? "（未執行）" : ""}">
+    return `<li class="${cls}" role="button" tabindex="0" aria-expanded="false" data-node="${n}"
+      onclick="showStep('${n}')" onkeydown="if(event.key==='Enter')showStep('${n}')">
       <span class="no">${i + 1}</span><span class="lbl">${NODE_LABELS[n]}</span><span class="code">${n}</span></li>`;
   }).join("")}</ol>
-  <div class="muted">虛線框＝要你確認的步驟${s.ended_without_discovery ? "；灰色刪除線＝判定不跑 Discovery，未執行" : ""}</div>`;
+  <div class="muted">點任一步驟看說明。虛線框＝要你確認的步驟${s.ended_without_discovery ? "；灰色刪除線＝判定不跑 Discovery，未執行" : ""}</div>
+  <div id="step-info" class="stepinfo" hidden></div>`;
+}
+
+// 每一步在做什麼、產出什麼、你要做什麼
+const STEP_INFO = {
+  entry_gate: ["確認 intent 已填好、來源檔存在，並選 DB 查證環境。", "（無檔案）", "到 intent 維護頁補齊內容，回來填確認人、選 PROD／TEST，按「確認，開始」。"],
+  ingest: ["把來源檔複製一份快照，逐頁抽出文字。", "source\\ 來源快照", "不用操作。"],
+  skim: ["LLM 全篇讀一次，每頁寫一句摘要，判斷值不值得跑完整分析。", "SA-page-index.md", "不用操作。"],
+  skim_review: ["顯示速讀結果與建議：跑或不跑 Discovery。", "（無檔案）", "決定「繼續第一輪五分類」或「不跑，結束」。按了不跑之後想改，從下方 Checkpoint 表這一步重跑。"],
+  classify_batch: ["每 10 頁一批，把內容分成事實、推論、未知、衝突、現況落差。", "SA-evidence.yaml（逐批累加）", "不用操作。"],
+  gap_routing: ["把「未知」分成三類：可以查 EBS 快照的、要問人的、可以延後的；能查的直接查。", "SA-evidence.yaml 更新（查到的標為已解決）", "不用操作。"],
+  gen_questions: ["把要問人的未知寫成問題單，標 P0／P1／P2。", "SA-questions.md", "不用操作。"],
+  questions_review: ["在畫面上預覽問題單。", "（無檔案）", "看過題目：可以就按「核可，產生 v1 問題單」；要調整就填修改意見，按「依意見重新產生」。"],
+  finalize: ["產生問題單網頁版與 Markdown 版，並用 validator 檢查分析能不能進下一階段。", "SA-questions_v1.html、SA-questions_v1.md、validator 結果", "看下方「下一步」區塊；拿到答案後到回填答案頁做第二輪。"],
+};
+function showStep(n) {
+  const box = $("step-info");
+  const same = !box.hidden && box.dataset.node === n;
+  document.querySelectorAll(".flow li").forEach((li) => li.setAttribute("aria-expanded", String(!same && li.dataset.node === n)));
+  if (same) { box.hidden = true; return; }
+  const [does, out, you] = STEP_INFO[n];
+  box.dataset.node = n;
+  box.innerHTML = `<b>${NODES.indexOf(n) + 1}. ${NODE_LABELS[n]}</b> <span class="mono muted">${n}</span>
+    <dl class="kv"><dt>在做什麼</dt><dd>${esc(does)}</dd><dt>產出</dt><dd>${esc(out)}</dd><dt>你要做什麼</dt><dd>${esc(you)}</dd></dl>`;
+  box.hidden = false;
 }
 
 function statusHtml(s) {
   const r = s.run;
   const [cls, text] = r.error ? ["err", "錯誤"] : r.running ? ["run", "執行中"]
     : s.next.length ? ["wait", "等待確認"] : ["done", "流程結束"];
-  let h = `<section><div class="status-head"><h2>狀態</h2><span class="pill ${cls}">${text}</span>
-    ${r.running ? "" : `<button class="danger small push" onclick="removeProject()">刪除專案</button>`}</div>`;
+  let h = `<section><div class="status-head"><h2>狀態</h2><span class="pill ${cls}">${text}</span></div>`;
   h += flowHtml(s);
   h += `<dl class="kv">`;
   h += r.running ? `<dt>最近完成</dt><dd class="mono">${esc(r.node || "—")}</dd>` : (s.next.length ? `<dt>等待</dt><dd class="mono">${esc(s.next.join(","))}</dd>` : "");
@@ -169,7 +197,7 @@ function interruptHtml(s) {
   if (v.step === "questions_review") {
     return `<section><h2>問題單預覽 <span class="count">${v.count} 題</span></h2>
       <pre>${esc(v.questions_md)}</pre>
-      <div class="actions"><button onclick="resume({approve:true})">核可，產生 v1 docx</button></div>
+      <div class="actions"><button onclick="resume({approve:true})">核可，產生 v1 問題單</button></div>
       <div class="field"><label for="q-fb">修改意見（重新產生題目）</label><textarea id="q-fb"></textarea></div>
       <div class="actions"><button class="secondary" onclick="resume({approve:false, feedback:$('q-fb').value})">依意見重新產生</button></div>
     </section>`;
@@ -183,19 +211,89 @@ function outputsHtml(s) {
     ? `<div class="note">skim 判定不跑 Discovery，所以只有來源快照與頁面索引；分析證據只有來源清單，不會產生問題單。判定理由見頁面索引開頭。</div>` : "";
   return `<section><h2>產出檔案</h2>${note}
     <ul class="outputs">${s.outputs.map((o) => `<li class="${o.exists ? "" : "missing"}">
-      <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span></div>
+      <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span>${issueHtml(s, o)}</div>
       <div class="muted">${esc(o.purpose)}</div>
       <div class="mono path">${esc(o.path)}</div></li>`).join("")}</ul></section>`;
 }
 
+// 問題單網頁版旁：未發出→「標記已發出」按鈕；已發出→標示，該版不能再重產
+function issueHtml(s, o) {
+  const m = o.path.match(/SA-questions_v(\d)\.html$/);
+  if (!m || !o.exists) return "";
+  const n = Number(m[1]);
+  if ((s.issued || []).includes(n)) return `<span class="pill wait" title="已複製到 issued/，這一版不能再重產">已發出</span>`;
+  if (s.run.running || s.next.length) return "";
+  return `<button class="secondary small push" onclick="issue(${n})">標記已發出</button>`;
+}
+async function issue(n) {
+  if (!confirm(`把 v${n} 問題單標記為已發出？\n會複製到 issued/，之後 v${n} 不能再重產${n === 2 ? "，回填答案頁也不能再存檔" : ""}。無法從畫面復原。`)) return;
+  try { await api(`/api/projects/${current}/issue/${n}`, { method: "POST" }); refresh(); } catch (e) { alert(e.message); }
+}
+
+function docLink(d) {
+  if (!d) return "（無）";
+  if (d.html) return `<span class="mono">${esc(d.html)}</span>（同目錄另有 .md）`;
+  if (d.path) return `<span class="mono">${esc(d.path)}</span>`;  // 舊專案留下的 docx
+  return `（產生失敗：${esc(d.output || "")}）`;
+}
+const answersLink = () => `<a class="button" href="/answers?id=${encodeURIComponent(current)}" target="_blank" rel="noopener">開啟回填答案頁</a>`;
+
+// 流程結束後告訴使用者接下來做什麼；有第二輪結果就以第二輪為準
+function nextStepsHtml(s) {
+  if (s.run.running || s.next.length) return "";
+  if (s.ended_without_discovery) {
+    return `<section><h2>下一步</h2><div class="note">已判定不跑 Discovery，不會產生問題單。若仍要產生，在下方 Checkpoint 表找「下一步」是 skim_review 的那一列，按「從這裡重跑」，再選「繼續第一輪五分類」。</div></section>`;
+  }
+  const r = s.result;
+  if (!r) return "";
+  const r2 = s.round2;
+  const v = r2?.validator || r.validator;
+  const p0 = s.open_p0 || [];
+  const p0List = `<ul>${p0.map((u) => `<li><span class="mono">${esc(u.id)}</span> ${esc(u.question)}</li>`).join("")}</ul>`;
+  if (v.code === 0) {
+    return `<section><h2>下一步</h2><div class="note ok">分析已收斂（GATE PASS），可以進下一階段。</div>
+      <ol class="steps">
+        <li>先做 SA/impact：以 <span class="mono">SA-evidence.yaml</span> 已解決的項目為準，找出這次會動到的 EBS 物件與相依（需要時用 <span class="mono">ebs-brownfield</span>）。</li>
+        <li>再交 <span class="mono">/spec</span> 寫 <span class="mono">SD-spec.md</span>（不放在 docs/sa/）：只能沿用已解決、或已假設且有具名負責人的項目；來源保留 SRC-ANS#Q-xxx（人工答案）與 SRC-DB#（DB 查證）；現況落差（as_is_gaps）要照 carry_to 帶進下游，不能漏掉。</li>
+        ${r2?.remaining ? `<li>還有 ${r2.remaining} 題非 P0 未解，已整理成 v2 問題單：${docLink(r2.doc)}</li>` : ""}
+      </ol></section>`;
+  }
+  const cons = s.open_conflicts || [];
+  const conItem = cons.length ? `<li>未解的衝突（來源彼此矛盾，要先決定以哪邊為準）：<ul>${cons.map((c) =>
+    `<li><span class="mono">${esc(c.id)}</span> ${esc(c.description)}</li>`).join("")}</ul>釐清後到回填答案頁的「衝突」區填寫以哪邊為準：${answersLink()}</li>` : "";
+  if (v.code === 2 && r2) {
+    return `<section><h2>下一步</h2>
+      <div class="alert">第二輪後仍有 ${p0.length} 題 P0、${cons.length} 筆衝突沒有解決（GATE BLOCKED）。規則上沒有第三輪問題單。</div>
+      <ol class="steps">
+        ${p0.length ? `<li>未解的 P0：${p0List}</li>` : ""}
+        ${conItem}
+        <li>拿到答案就回回填答案頁補上、重新驗證：${answersLink()}</li>
+        <li>問不到答案的 P0 要另外開查證（spike）查清楚，查清後一樣回填。</li>
+        <li>仍未解題目的 v2 問題單：${docLink(r2.doc)}</li>
+      </ol></section>`;
+  }
+  if (v.code === 2) {
+    return `<section><h2>下一步</h2>
+      <div class="alert">問題單已產出，但還有 ${p0.length} 題 P0 沒有答案，不能進下一階段（寫規格）。P0＝不答就不能動工、答錯不可逆。</div>
+      <ol class="steps">
+        <li>把問題單交給需求方（瀏覽器開啟或列印）：${docLink(r.doc || r.docx)}</li>
+        ${p0.length ? `<li>優先取得以下 P0 的答案：${p0List}</li>` : ""}
+        <li>答案回來後，到回填答案頁逐題填入，按「存檔並重新驗證」：${answersLink()}</li>
+        ${conItem}
+      </ol></section>`;
+  }
+  return `<section><h2>下一步</h2><div class="alert">validator 判定結構錯誤（exit ${v.code}），分析檔格式有問題。把下方驗證區的輸出交給維護 SA Agent 的人處理。</div></section>`;
+}
 function resultHtml(s) {
   const r = s.result;
   if (!r) return "";
-  const vcls = r.validator.code === 0 ? "done" : "err";
+  const block = (title, v) => `<div class="status-head"><span>${title}</span><span class="mono">validate-evidence.js</span>
+    <span class="pill ${v.code === 0 ? "done" : "err"}">exit ${v.code}・${esc(v.meaning)}</span></div><pre>${esc(v.output)}</pre>`;
+  const d = r.doc || r.docx;
   let h = `<section><h2>驗證</h2>`;
-  if (r.docx) h += r.docx.path ? `<dl class="kv"><dt>問題單</dt><dd class="mono">${esc(r.docx.path)}</dd></dl>`
-    : `<div class="alert">docx 產生失敗</div><pre>${esc(r.docx.output)}</pre>`;
-  h += `<div class="status-head"><span class="mono">validate-evidence.js</span><span class="pill ${vcls}">exit ${r.validator.code}・${esc(r.validator.meaning)}</span></div><pre>${esc(r.validator.output)}</pre>`;
+  if (d && d.code !== 0) h += `<div class="alert">問題單產生失敗</div><pre>${esc(d.output)}</pre>`;
+  if (s.round2) h += block("第二輪", s.round2.validator) + `<details><summary>第一輪結果</summary>${block("第一輪", r.validator)}</details>`;
+  else h += block("第一輪", r.validator);
   return h + `</section>`;
 }
 
@@ -211,7 +309,9 @@ function historyHtml(hist, running) {
 async function resume(value) { try { await api(`/api/projects/${current}/resume`, { method: "POST", body: JSON.stringify({ value }) }); } catch (e) { alert(e.message); } refresh(); }
 async function post(action, reload = true) { try { await api(`/api/projects/${current}/${action}`, { method: "POST" }); } catch (e) { alert(e.message); } if (reload) refresh(); }
 async function removeProject() {
-  if (!confirm("刪除這個專案？專案清單與 checkpoint 會移除，無法復原；專案目錄下已產出的 docs/sa/ 檔案保留。")) return;
+  const name = document.querySelector(".proj.active .name")?.firstChild.textContent.trim() || current;
+  if (!confirm(`刪除專案「${name}」？專案清單與 checkpoint 會移除，無法復原；專案目錄下已產出的 docs/sa/ 檔案保留。`)) return;
+  if (!confirm(`再確認一次：真的要刪除「${name}」？`)) return;
   try {
     await api(`/api/projects/${current}`, { method: "DELETE" });
     current = null;
@@ -254,6 +354,53 @@ window.addEventListener("focus", loadIntentStatus);
 async function loadLlms() {
   $("np-llm").innerHTML = (await api("/api/llms")).map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
 }
+// ---------- 可收疊卡片 ----------
+// 每個有標題的 section 點標題列收起／展開。預設：要動手的展開，參考資料（已處理）收起；
+// 使用者點過的以使用者為準，存 localStorage（key sa-collapsed，以標題為鍵），refresh 重繪後維持。
+const COLLAPSED_BY_DEFAULT = ["產出檔案", "驗證", "Checkpoint"];
+let collapsedPref = {};
+try { collapsedPref = JSON.parse(localStorage.getItem("sa-collapsed") || "{}"); } catch { collapsedPref = {}; }
+function cardKey(head) {
+  const h2 = head.matches("h2") ? head : head.querySelector("h2");
+  const text = h2 && [...h2.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+  return text ? text.textContent.trim() : "";
+}
+function setCollapsed(sec, on) {
+  sec.classList.toggle("collapsed", on);
+  sec.firstElementChild.setAttribute("aria-expanded", String(!on));
+}
+function makeCollapsible(root) {
+  root.querySelectorAll("section").forEach((sec) => {
+    const head = sec.firstElementChild;
+    if (!head || sec.children.length < 2 || !(head.matches("h2") || head.querySelector(":scope > h2"))) return;
+    const key = cardKey(head);
+    if (!key) return;
+    sec.classList.add("collapsible");
+    head.classList.add("card-head");
+    head.setAttribute("role", "button");
+    head.tabIndex = 0;
+    head.insertAdjacentHTML("afterbegin", `<span class="chev" aria-hidden="true">▾</span>`);
+    setCollapsed(sec, collapsedPref[key] ?? COLLAPSED_BY_DEFAULT.includes(key));
+    const toggle = (e) => {
+      if (e.target.closest("button, a, input, select, label")) return;  // 標題列上的按鈕照常運作
+      const on = !sec.classList.contains("collapsed");
+      setCollapsed(sec, on);
+      collapsedPref[key] = on;
+      try { localStorage.setItem("sa-collapsed", JSON.stringify(collapsedPref)); } catch {}
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(e); } });
+  });
+}
+function setAllCollapsed(on) {
+  $("detail").querySelectorAll("section.collapsible").forEach((sec) => {
+    setCollapsed(sec, on);
+    collapsedPref[cardKey(sec.firstElementChild)] = on;
+  });
+  try { localStorage.setItem("sa-collapsed", JSON.stringify(collapsedPref)); } catch {}
+}
+makeCollapsible(document.querySelector("main > .col"));
+
 // 直接開檔（file://）或服務沒起來時 fetch 會丟 TypeError
 Promise.all([loadProjects(), loadLlms()]).catch((e) => alert(e instanceof TypeError
   ? "SA Agent 服務未啟動。\n請執行 C:\\app\\sa\\sa_start.bat，瀏覽器會自動開啟 http://127.0.0.1:8770"

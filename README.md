@@ -1,7 +1,8 @@
 # SA Agent
 
 把需求簡報（`.pptx`）或需求文件（`.docx`／`.xlsx`／`.md`／`.txt`）跑過 `system-analysis` skill 的 Discovery 流程，
-產出 `SA-page-index.md`、`SA-evidence.yaml`、`SA-questions.md` 與 `SA-questions_v1.docx`。
+產出 `SA-page-index.md`、`SA-evidence.yaml`、`SA-questions.md` 與問題單 `SA-questions_v1.html`／`.md`；
+收到答案後在「回填答案」頁做第二輪，重跑 GATE，未解題目產成 v2。
 
 單機、少數內部人員使用。本機 FastAPI + 瀏覽器操作，不打包 EXE。
 
@@ -15,8 +16,8 @@ FastAPI app/main.py               啟動／續跑 graph（背景執行緒），�
 LangGraph app/graph.py            節點順序、interrupt 暫停、SqliteSaver 存檔
       ↓ 每個節點內部
 codex CLI 或 claude CLI (app/llm.py)  intent 起草、skim、五分類、DB 查證 SQL、出題（建專案時選，預設 Claude Sonnet 5.5；codex gpt-6.1-luna effort max）
-一般程式碼                        ID 編號、計數器、must_resolve_before 推導、檔案輸出
-Node 腳本（system-analysis skill）gen-questions-docx.js、validate-evidence.js
+一般程式碼                        ID 編號、計數器、must_resolve_before 推導、問題單 md／html、第二輪回填、檔案輸出
+Node 腳本（system-analysis skill）validate-evidence.js（gen-questions-docx.js 已不使用）
 query.py                          EBS SQLite 快照查詢
 ```
 
@@ -32,9 +33,9 @@ SA 規則不在本專案另寫一份：執行時讀 `~/.claude/skills/system-ana
 | 3 | `skim` | 全篇一次，產 `SA-page-index.md` 與跑／不跑判斷 | 確認是否跑 Discovery |
 | 4 | `classify_batch` | 每 10 頁一批五分類，迴圈到最後一批 | 無 |
 | 5 | `gap_routing` | unknown 分 db/human/defer；db 類用 `query.py` 查快照 | 無 |
-| 6 | `gen_questions` | 產 `SA-questions.md`，預覽確認後產 v1 docx，跑 validator | 預覽確認 |
+| 6 | `gen_questions` | 產 `SA-questions.md`，預覽確認後產 v1 問題單（html＋md），跑 validator | 預覽確認 |
 
-M2：第二輪回填答案、GATE。M3：平行節點（多模組同時查 DB）。
+第二輪（回填答案、重跑 GATE、v2 問題單）不在 graph 內，由「回填答案」頁直接處理檔案。M3：平行節點（多模組同時查 DB）。
 
 ## 需求
 
@@ -68,7 +69,10 @@ cd C:\app\sa; $env:SA_EFFORT="low"; .\sa_start.bat
    判斷錯了先改成 P1 才能刪）；存檔後回主畫面，Gate 會重新檢查；填確認人、選 PROD/TEST，按「確認，開始」。
    確認人與 DB 環境記在瀏覽器，下次自動帶出。intent 一律在網頁表單維護。
 4. skim 結果：確認跑或不跑 Discovery（可推翻建議；按了不跑之後想改，從 Checkpoint 表 `skim_review` 那列「從這裡重跑」）。
-5. 問題單預覽：核可產 v1 docx，或填意見重新產生。
+5. 問題單預覽：核可產 v1 問題單（`SA-questions_v1.html` 用瀏覽器開或列印、`.md` 貼郵件），或填意見重新產生。
+   答案回來後按「下一步」區塊的「開啟回填答案頁」：每題選已回答／延後（P0 不可）／仍待問，按「存檔並重新驗證」。
+   程式把答案寫進 `SA-evidence.yaml`（`SRC-ANS#Q-xxx`）、重跑 validator，未解題目產成 v2；沒有 v3。
+   現況查證題（對應 DB 查證的未知）人工答案只記錄，維持待查證；衝突不能在回填頁處理。
 6. 任一 checkpoint 可「從這裡重跑」；節點失敗時按「重跑失敗的節點」。
 7. 建錯的專案按狀態區的「刪除專案」：移除專案登記與 checkpoint，專案目錄下已產出的檔案保留；執行中不能刪。
 
@@ -83,7 +87,10 @@ cd C:\app\sa; $env:SA_EFFORT="low"; .\sa_start.bat
 | `attempt-1\SA-page-index.md` | 每頁摘要與實體，加上 skim 的跑／不跑判定與命中規則 |
 | `attempt-1\SA-evidence.yaml` | 事實、推論、未知、衝突、現況落差，每條附來源頁；之後寫規格的依據 |
 | `attempt-1\SA-questions.md` | 問題單文字版，供畫面預覽與修改 |
-| `SA-questions_v1.docx` | 問題單 Word 正式版，核可後產生 |
+| `SA-questions_v1.html`／`.md` | 問題單 v1，核可後產生；html 用瀏覽器開或列印 |
+| `attempt-1\SA-answers.yaml` | 第二輪回填的每題處理方式與答案 |
+| `attempt-1\SA-round2.yaml` | 第二輪最近一次驗證結果 |
+| `SA-questions_v2.html`／`.md` | 第二輪後仍未解的題目，Q-id 沿用 v1 |
 
 ## 設定
 
@@ -115,7 +122,7 @@ M1 開發中。詳細規格見 [docs/spec.md](docs/spec.md)。
 | Claude（Sonnet 5.5）實呼叫 intent 起草 | 已驗證（隔離目錄，md 來源） |
 | UI 實跑：intent 起草 → 維護頁 → Gate → skim（RAG2a，md 來源，Claude） | 已驗證 |
 | Claude 跑五分類 → DB 查證 → 出題（RAG2a） | 已驗證：37 事實、22 未知、20 題，停在審核問題單 |
-| 核可後產 docx＋validator（真實專案） | 未驗證 |
+| 第二輪回填（RAG2a 複本：P0 答完 → GATE PASS，v2 剩 14 題） | 已驗證 |
 | Claude 讀 pptx 截圖 | 未驗證 |
 | 真實 EBS 專案驗收（effort max，門檻 75/100） | 未驗證 |
 

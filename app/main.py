@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import traceback
 import uuid
+from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -13,12 +14,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
+import yaml
 from pydantic import BaseModel
 
 from . import config, rules
 from . import intent as intent_md
-from .deps import real_deps
-from .graph import build_graph
+from .deps import real_deps, run_node
+from .graph import build_graph, run_validator
+from . import qdoc, round2
 
 config.DATA_DIR.mkdir(exist_ok=True)
 PROJECTS_FILE = config.DATA_DIR / "projects.json"
@@ -30,6 +33,14 @@ graphs = {name: build_graph(real_deps(name), _saver) for name in config.LLM_LABE
 graph = graphs["codex"]  # 只讀狀態用，兩個 graph 結構相同
 app = FastAPI(title="SA Agent")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.middleware("http")
+async def no_cache(request, call_next):
+    # 頁面與 css 改版後瀏覽器會沿用舊 css（新 JS 配舊樣式）；每次都向服務確認，沒變時只回 304
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 _lock = threading.Lock()
 _runs: dict[str, dict] = {}  # thread_id → {"running", "node", "error"}
@@ -140,8 +151,12 @@ OUTPUTS = [
     ("source", "來源快照", "分析當下複製的來源檔；原檔之後被改，分析仍以這份為準"),
     ("attempt-1/SA-page-index.md", "頁面索引", "每頁一句摘要與實體，加上 skim 的跑／不跑 Discovery 判定與命中規則"),
     ("attempt-1/SA-evidence.yaml", "分析證據", "事實、推論、未知、衝突、現況落差，每條附來源頁；之後寫規格的依據"),
-    ("attempt-1/SA-questions.md", "問題單（文字）", "要問需求方的問題，供畫面預覽與修改"),
-    ("SA-questions_v1.docx", "問題單（Word）", "核可後產生，拿去問需求方的正式版"),
+    ("attempt-1/SA-questions.md", "問題單資料", "問題單的結構化資料（YAML），供畫面預覽與第二輪回填"),
+    ("SA-questions_v1.html", "問題單 v1（網頁）", "核可後產生，用瀏覽器開啟或列印，拿去問需求方"),
+    ("SA-questions_v1.md", "問題單 v1（Markdown）", "內容同網頁版，方便貼到郵件或文件"),
+    ("attempt-1/SA-answers.yaml", "回填的答案", "第二輪在「回填答案」頁填的每題處理方式與答案"),
+    ("SA-questions_v2.html", "問題單 v2（網頁）", "第二輪後仍未解的題目，Q-id 沿用 v1；沒有 v3"),
+    ("SA-questions_v2.md", "問題單 v2（Markdown）", "內容同 v2 網頁版"),
 ]
 
 
@@ -151,6 +166,14 @@ def _outputs(run_dir: Optional[str]) -> list[dict]:
     base = Path(run_dir)
     return [{"name": name, "purpose": purpose, "path": str(base / rel), "exists": (base / rel).exists()}
             for rel, name, purpose in OUTPUTS]
+
+
+def _evidence(v: dict) -> dict:
+    """第二輪會直接改檔案，所以優先讀檔；還沒寫檔時用 graph state。"""
+    p = Path(v["attempt_dir"], "SA-evidence.yaml") if v.get("attempt_dir") else None
+    if p and p.exists():
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return v.get("evidence") or {}
 
 
 @app.get("/api/projects/{tid}")
@@ -168,6 +191,14 @@ def get_project(tid: str):
         "batch": [v.get("batch_idx"), len(v.get("batches") or [])],
         "run_dir": v.get("run_dir"),
         "outputs": _outputs(v.get("run_dir")),
+        "open_p0": [{"id": u["id"], "question": u.get("question", "")}
+                    for u in _evidence(v).get("unknowns", [])
+                    if u.get("priority") == "P0" and u.get("status") == "open"],
+        "open_conflicts": [{"id": c["id"], "description": c.get("description", "")}
+                           for c in _evidence(v).get("conflicts", [])
+                           if c.get("status") == "open" and c.get("must_resolve_before")],
+        "round2": round2.load_result(Path(v["attempt_dir"])) if v.get("attempt_dir") else None,
+        "issued": [n for n in (1, 2) if v.get("run_dir") and qdoc.is_issued(v["run_dir"], n)],
         "warnings": v.get("warnings", []),
         "db_log": v.get("db_log", []),
         "result": v.get("result"),
@@ -250,3 +281,62 @@ def history(tid: str):
 def rerun(tid: str, req: Rerun):
     _start(tid, None, _cfg(tid, req.checkpoint_id))
     return {"ok": True}
+
+
+# ---------- 第二輪：回填答案 ----------
+def _finished_state(tid: str) -> dict:
+    if not any(p["id"] == tid for p in _load_projects()):
+        raise HTTPException(404, "找不到此專案")
+    st = graph.get_state(_cfg(tid))
+    v = st.values or {}
+    if _runs.get(tid, {}).get("running") or _next(st) or not v.get("result") or not v.get("questions"):
+        raise HTTPException(409, "流程跑完、產出問題單後才能回填答案")
+    return v
+
+
+@app.get("/api/projects/{tid}/answers")
+def get_answers(tid: str):
+    v = _finished_state(tid)
+    attempt = Path(v["attempt_dir"])
+    units = {u["id"]: u for u in _evidence(v).get("unknowns", [])}
+    qs = [{**q, "resolve_by": units.get(q.get("unknown_id"), {}).get("resolve_by"),
+           "status": units.get(q.get("unknown_id"), {}).get("status")} for q in round2.load_questions(attempt)]
+    cons = [{"id": c["id"], "description": c.get("description", ""), "category": c.get("category"),
+             "source_refs": [r for r in c.get("source_refs", []) if not r.startswith("SRC-ANS#")],
+             "status": c.get("status")} for c in round2.load_conflicts(_evidence(v))]
+    return {"project": v.get("project_name") or v.get("code"), "questions": qs, "conflicts": cons,
+            "answers": round2.load_answers(attempt), "result": round2.load_result(attempt),
+            "v2_issued": qdoc.is_issued(v["run_dir"], 2)}
+
+
+class Answers(BaseModel):
+    answers: dict[str, round2.Answer]
+
+
+@app.put("/api/projects/{tid}/answers")
+def put_answers(tid: str, req: Answers):
+    with _lock:  # 與 _start 同一把鎖：回填途中不會有人重跑這個專案
+        v = _finished_state(tid)
+        result = round2.run(Path(v["attempt_dir"]), Path(v["run_dir"]), v.get("project_name") or v["code"],
+                            req.answers, lambda path: run_validator(SimpleNamespace(run_node=run_node), path))
+    if not result["ok"]:
+        raise HTTPException(400, "；".join(result["errors"]))
+    return result
+
+
+@app.post("/api/projects/{tid}/issue/{round_}")
+def issue(tid: str, round_: int):
+    """標記問題單已發出：複製到 run 目錄的 issued/，之後這一版不能重產。"""
+    if round_ not in (1, 2):
+        raise HTTPException(400, "只有 v1、v2")
+    with _lock:
+        v = _finished_state(tid)
+        try:
+            return {"paths": qdoc.issue(v["run_dir"], round_)}
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+
+
+@app.get("/answers")
+def answers_page():
+    return FileResponse(STATIC / "answers.html")

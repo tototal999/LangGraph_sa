@@ -10,7 +10,7 @@ import yaml
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import config, ingest, rules
+from . import config, ingest, qdoc, rules
 from . import intent as intent_md
 from .deps import Deps
 from .schemas import ClassifyOut, DbJudgeOut, IntentDraftOut, QuestionsOut, RoutingOut, SkimOut
@@ -93,7 +93,18 @@ def _render_intent(draft: IntentDraftOut, pages: dict[str, str]) -> str:
     ))
 
 
+GATE_MEANING = {0: "PASS", 1: "結構錯誤", 2: "GATE BLOCKED"}
+
+
+def run_validator(deps: Deps, evidence_path: str) -> dict:
+    v = deps.run_node("validate-evidence.js", [evidence_path])
+    return {"code": v.code, "meaning": GATE_MEANING.get(v.code, f"未知 exit {v.code}"), "output": v.output}
+
+
 def build_graph(deps: Deps, checkpointer=None):
+    def validate(evidence_path: str) -> dict:
+        return run_validator(deps, evidence_path)
+
     def draft_intent(state: SAState, intent: Path) -> None:
         ids = ingest.source_ids(state["files"])
         pages = []
@@ -541,15 +552,9 @@ def build_graph(deps: Deps, checkpointer=None):
         result: dict = {}
         evidence_path = str(Path(state["attempt_dir"], "SA-evidence.yaml"))
         if state.get("questions"):
-            r = deps.run_node("gen-questions-docx.js", [
-                str(Path(state["attempt_dir"], "SA-questions.md")), "--round", "1",
-                "--project", state.get("project_name") or state["code"], "--out", state["run_dir"],
-            ])
-            result["docx"] = {"code": r.code, "output": r.output,
-                              "path": str(Path(state["run_dir"], "SA-questions_v1.docx")) if r.code == 0 else None}
-        v = deps.run_node("validate-evidence.js", [evidence_path])
-        meaning = {0: "PASS", 1: "結構錯誤", 2: "GATE BLOCKED"}.get(v.code, f"未知 exit {v.code}")
-        result["validator"] = {"code": v.code, "meaning": meaning, "output": v.output}
+            result["doc"] = qdoc.write(state["questions"], 1, state.get("project_name") or state["code"],
+                                       Path(state["run_dir"]))
+        result["validator"] = validate(evidence_path)
         return {"result": result}
 
     # ---------- 組圖 ----------
