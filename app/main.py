@@ -21,7 +21,7 @@ from . import config, rules
 from . import intent as intent_md
 from .deps import real_deps, run_node
 from .graph import build_graph, run_validator
-from . import qdoc, round2
+from . import qdoc, report, round2
 
 config.DATA_DIR.mkdir(exist_ok=True)
 PROJECTS_FILE = config.DATA_DIR / "projects.json"
@@ -157,6 +157,8 @@ OUTPUTS = [
     ("attempt-1/SA-answers.yaml", "回填的答案", "第二輪在「回填答案」頁填的每題處理方式與答案"),
     ("SA-questions_v2.html", "問題單 v2（網頁）", "第二輪後仍未解的題目，Q-id 沿用 v1；沒有 v3"),
     ("SA-questions_v2.md", "問題單 v2（Markdown）", "內容同 v2 網頁版"),
+    ("SA-report.html", "SA 文件（網頁）", "給人讀的系統分析文件：需求、已定案事項、衝突裁決、現況落差、未決事項；每次驗證後重產"),
+    ("SA-report.md", "SA 文件（Markdown）", "內容同 SA 文件網頁版"),
 ]
 
 
@@ -184,7 +186,11 @@ def get_project(tid: str):
     for t in st.tasks:
         if t.interrupts:
             interrupt_value = t.interrupts[0].value
+    proj = next((p for p in _load_projects() if p["id"] == tid), {})
     return {
+        # 建專案時填的設定（唯讀顯示；舊專案沒有 llm 欄位一律是 codex）
+        "project": {**proj, "llm_label": config.LLM_LABELS[proj.get("llm", "codex")],
+                    "intent_path": str(Path(proj["workspace"]) / "intent" / f"{proj['code']}.md") if proj else None},
         "run": _runs.get(tid, {"running": False, "node": None, "error": None}),
         "next": _next(st),
         "interrupt": interrupt_value,
@@ -319,9 +325,21 @@ def put_answers(tid: str, req: Answers):
         v = _finished_state(tid)
         result = round2.run(Path(v["attempt_dir"]), Path(v["run_dir"]), v.get("project_name") or v["code"],
                             req.answers, lambda path: run_validator(SimpleNamespace(run_node=run_node), path))
+        if result["ok"]:
+            result["report"] = report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"],
+                                            _intent_path(tid), result["validator"])
     if not result["ok"]:
         raise HTTPException(400, "；".join(result["errors"]))
     return result
+
+
+@app.post("/api/projects/{tid}/report")
+def regen_report(tid: str):
+    """重產 SA 文件：evidence 被直接修改後用；validator 重跑，以檔案現況為準。"""
+    with _lock:
+        v = _finished_state(tid)
+        validator = run_validator(SimpleNamespace(run_node=run_node), str(Path(v["attempt_dir"], "SA-evidence.yaml")))
+        return report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"], _intent_path(tid), validator)
 
 
 @app.post("/api/projects/{tid}/issue/{round_}")

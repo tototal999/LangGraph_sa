@@ -209,6 +209,11 @@ def test_full_flow(ws):
     assert "Q-001" in html and "Q-002" in html and (run_dir / "SA-questions_v1.md").exists()
     # P0 仍 open → 結構正確但 GATE BLOCKED
     assert res["validator"]["code"] == 2, res["validator"]["output"]
+    # 最後一步產 SA 文件
+    assert res["report"]["code"] == 0
+    rep_md = (run_dir / "SA-report.md").read_text(encoding="utf-8")
+    assert "GATE BLOCKED" in rep_md and "CON-001" in rep_md and "FACT-001" in rep_md and "檢驗結果要人工抄" in rep_md
+    assert (run_dir / "SA-report.html").exists()
 
     # ---------- 第二輪：回填答案 ----------
     from app import round2
@@ -315,6 +320,26 @@ def test_round2_edge_cases(tmp_path):
     from app import qdoc
     with pytest.raises(ValueError):
         qdoc.issue(run_dir, 2)
+
+
+def test_report_marks_overruled_facts():
+    from app import report
+    ev = {"provenance": {"run": 1, "attempt": 1, "round": 2},
+          "sources": [{"id": "SRC-DOC", "file": r"C:\x\需求.md"}, {"id": "SRC-ANS"}],
+          "facts": [{"id": "FACT-001", "kind": "requirement", "statement": "審核者確認後才發布", "source_refs": ["SRC-DOC#需求.md#p-004"]},
+                    {"id": "FACT-002", "kind": "requirement", "statement": "首期 PO／RCV", "source_refs": ["SRC-DOC#需求.md#p-001"]}],
+          "unknowns": [{"id": "UNK-001", "priority": "P1", "status": "resolved", "question": "要不要審核？",
+                        "resolution": "不需人員確認", "source_refs": ["SRC-ANS#Q-001"]}],
+          "conflicts": [{"id": "CON-001", "description": "來源要求審核（FACT-001）；Q-001 答不需", "status": "resolved",
+                         "resolution": "以 Q-001 為準", "must_resolve_before": ["data_model"], "source_refs": ["SRC-ANS#Q-001"]}],
+          "as_is_gaps": [], "inferences": []}
+    secs = report.build(ev, [{"id": "Q-001", "unknown_id": "UNK-001", "question": "Wiki 要不要人工確認？"}], None, {"code": 0}, "P")
+    facts = {i["id"]: i for i in next(s for s in secs if s["title"] == "需求與現況")["items"]}
+    assert facts["FACT-001"]["flag"] and not facts["FACT-002"]["flag"]
+    md = report.render_md(secs, "P SA")
+    assert "⚠ **FACT-001**" in md and "被 CON-001 推翻" in md
+    assert "（Q-001） Wiki 要不要人工確認？" in md and "GATE PASS" in md and "需求.md p-004" in md
+    assert "<html" in report.render_html(secs, "P SA")
 
 
 def test_missing_intent_is_drafted_and_gated(ws):

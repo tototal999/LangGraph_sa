@@ -184,6 +184,10 @@ main.page { grid-template-columns: minmax(0, 1fr); max-width: 980px; padding-bot
 .flow li { cursor: pointer; }
 .flow li:hover { border-color: var(--accent-ink); }
 .flow li[aria-expanded="true"] { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+/* 點選中的步驟換底色，對應下方說明框；「目前步驟」維持原本實心綠，只加外框 */
+.flow li[aria-expanded="true"]:not(.now) { background: var(--accent-soft); border-color: var(--accent-ink); }
+.flow li[aria-expanded="true"]:not(.now) .no, .flow li[aria-expanded="true"]:not(.now) .lbl,
+.flow li[aria-expanded="true"]:not(.now) .code { color: var(--accent-ink); }
 .stepinfo { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 6px;
   background: var(--sunken); border: 1px solid var(--line); }
 .stepinfo[hidden] { display: none; }

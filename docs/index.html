@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SA Agent — 流程文件</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700&family=JetBrains+Mono:wght@400;600&display=swap">
+  <script>try { var t = localStorage.getItem('md2html-theme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {}</script>
+  <style>
+    /* 技術文件閱讀版型。沒有動畫、轉場、毛玻璃。
+       深淺色：預設跟系統（prefers-color-scheme），按鈕切換後以 <html data-theme> 覆寫。 */
+    :root { color-scheme: light;
+      --bg:#f5f6f9; --surface:#ffffff; --fg:#151a24; --muted:#586174; --line:#e1e4eb; --soft:#eef0f5;
+      --accent:#4338ca; --accent-soft:#eef0ff; --code-bg:#eceef4; --pre-bg:#10141f; --pre-fg:#e4e7f0; --pre-muted:#8a93a8;
+      --f-display:"Noto Serif TC","PMingLiU",serif; --f-body:"Noto Sans TC","Microsoft JhengHei","Segoe UI",sans-serif;
+      --f-mono:"JetBrains Mono",Consolas,monospace; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark;
+      --bg:#0c0f15; --surface:#141924; --fg:#e4e7ef; --muted:#9aa2b4; --line:#262d3c; --soft:#1b2130;
+      --accent:#a5b4fc; --accent-soft:#1f2547; --code-bg:#1d2333; --pre-bg:#080b11; --pre-fg:#e4e7ef; --pre-muted:#7d8699; } }
+    :root[data-theme="dark"] { color-scheme: dark;
+      --bg:#0c0f15; --surface:#141924; --fg:#e4e7ef; --muted:#9aa2b4; --line:#262d3c; --soft:#1b2130;
+      --accent:#a5b4fc; --accent-soft:#1f2547; --code-bg:#1d2333; --pre-bg:#080b11; --pre-fg:#e4e7ef; --pre-muted:#7d8699; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.8 var(--f-body); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; padding: 10px 24px;
+      background: var(--surface); border-bottom: 1px solid var(--line); }
+    .topbar .doc-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-btn, .toc-btn { flex: none; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 6px;
+      cursor: pointer; font: 500 13px/1 var(--f-body); padding: 7px 12px; }
+    .bar-btn:hover, .toc-btn:hover { color: var(--fg); border-color: var(--muted); }
+    .brand { flex: none; display: flex; align-items: center; gap: 10px; color: var(--fg); text-decoration: none; font-size: 14px; font-weight: 700; }
+    .brand:hover { color: var(--accent); }
+    .brand-mark { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--surface); }
+    .crumb-sep { flex: none; color: var(--muted); opacity: .6; font-size: 16px; }
+    .topbar .brand ~ .doc-title { color: var(--muted); font-weight: 500; }
+    .theme-seg { flex: none; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+    .theme-seg button { height: 26px; padding: 0 12px; border: none; border-radius: 6px; background: transparent; color: var(--muted);
+      font: 500 12px/1 var(--f-body); cursor: pointer; }
+    .theme-seg button:hover { color: var(--fg); }
+    .theme-seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.12); }
+    .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 32px; max-width: 1560px; margin: 0 auto; padding: 32px 24px 80px; }
+    nav { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 96px); overflow: auto; padding: 2px 4px 2px 0; }
+    nav strong { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px;
+      font-size: 12px; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
+    nav ol { margin: 0; padding: 0; list-style: none; }
+    nav > ol { border-left: 1px solid var(--line); }
+    nav ol ol { margin: 0 0 4px; }
+    nav li { margin: 0; line-height: 1.45; }
+    nav a { display: block; margin-left: -1px; padding: 6px 0 6px 14px; border-left: 2px solid transparent; color: var(--fg);
+      text-decoration: none; font-size: 14px; }
+    nav ol ol a { padding: 4px 0 4px 26px; font-size: 13px; color: var(--muted); }
+    nav a:hover { color: var(--accent); }
+    nav a.active { border-left-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--accent-soft); border-radius: 0 6px 6px 0; }
+    [hidden] { display: none !important; }
+    .layout.toc-collapsed, .layout.no-toc { grid-template-columns: minmax(0, 1fr); max-width: 1680px; }
+    .layout.toc-collapsed nav { display: none; }
+    main { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 48px 56px 64px; }
+    h1, h2, h3, h4 { text-wrap: balance; line-height: 1.35; scroll-margin-top: 76px; }
+    h1 { margin: 0 0 6px; font: 700 2.25rem/1.25 var(--f-display); letter-spacing: -.01em; }
+    .doc-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; padding: 0; }
+    .doc-meta span { font: 500 12px/1 var(--f-mono); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; }
+    .doc-foot { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); font: 12px/1.6 var(--f-mono); color: var(--muted); }
+    .doc-foot code { font-size: 1em; }
+    .toc-pos { margin-left: 6px; font-family: var(--f-mono); letter-spacing: 0; color: var(--accent); }
+    h2 { margin: 2.4em 0 .8em; padding-top: .9em; border-top: 1px solid var(--line); font-size: 1.5rem; }
+    h3 { margin: 1.9em 0 .5em; font-size: 1.16rem; }
+    h4 { margin: 1.5em 0 .4em; font-size: 1rem; color: var(--muted); }
+    .hash { margin-left: 8px; color: var(--line); text-decoration: none; font-weight: 400; }
+    h2:hover .hash, h3:hover .hash, .hash:focus-visible { color: var(--accent); }
+    ul, ol { padding-left: 1.4em; }
+    li { margin: .3em 0; }
+    li::marker { color: var(--muted); }
+    ol > li::marker { font-family: var(--f-mono); font-size: .9em; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    code { padding: .12em .4em; background: var(--code-bg); border-radius: 5px; font-family: var(--f-mono); font-size: .86em; overflow-wrap: anywhere; }
+    pre { position: relative; overflow-x: auto; margin: 1.3em 0; padding: 38px 20px 18px; background: var(--pre-bg); color: var(--pre-fg);
+      border-radius: 10px; line-height: 1.65; font-size: 14px; }
+    pre code { padding: 0; background: transparent; color: inherit; overflow-wrap: normal; font-size: 1em; }
+    pre[data-lang]::before { content: attr(data-lang); position: absolute; left: 20px; top: 10px; font: 600 11px var(--f-mono);
+      letter-spacing: .08em; text-transform: uppercase; color: var(--pre-muted); }
+    pre .copy { position: absolute; right: 10px; top: 8px; border: 1px solid #2c3446; background: transparent; color: var(--pre-muted);
+      border-radius: 6px; font: 500 12px/1 var(--f-body); padding: 5px 9px; cursor: pointer; }
+    pre .copy:hover { color: var(--pre-fg); border-color: var(--pre-muted); }
+    blockquote { margin: 1.4em 0; padding: .8em 1.2em; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0; color: var(--fg); }
+    blockquote p { margin: .3em 0; }
+    blockquote.callout-warn { --c: #b45309; background: #fdf3e7; border-left-color: var(--c); }
+    blockquote.callout-tip { --c: #047857; background: #e9f7f1; border-left-color: var(--c); }
+    blockquote.callout-warn > p:first-child > strong:first-child, blockquote.callout-tip > p:first-child > strong:first-child {
+      display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 5px; background: var(--c); color: #fff; font-size: 12.5px; }
+    :root[data-theme="dark"] blockquote.callout-warn { --c: #f59e0b; background: #2b2010; }
+    :root[data-theme="dark"] blockquote.callout-tip { --c: #34d399; background: #0f2a22; }
+    :root[data-theme="dark"] blockquote.callout-warn > p:first-child > strong:first-child,
+    :root[data-theme="dark"] blockquote.callout-tip > p:first-child > strong:first-child { color: #0c0f15; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) blockquote.callout-warn { --c: #f59e0b; background: #2b2010; }
+      :root:not([data-theme="light"]) blockquote.callout-tip { --c: #34d399; background: #0f2a22; }
+      :root:not([data-theme="light"]) blockquote.callout-warn > p:first-child > strong:first-child,
+      :root:not([data-theme="light"]) blockquote.callout-tip > p:first-child > strong:first-child { color: #0c0f15; } }
+    .tbl-wrap { overflow-x: auto; margin: 1.4em 0; border: 1px solid var(--line); border-radius: 10px; }
+    table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+    th, td { border-bottom: 1px solid var(--line); padding: .6em .9em; text-align: left; vertical-align: top; }
+    tbody tr:last-child td { border-bottom: 0; }
+    th { background: var(--soft); font-weight: 600; font-size: 13px; color: var(--muted); white-space: nowrap; }
+    tbody tr:hover { background: var(--soft); }
+    td code { white-space: nowrap; }
+    tbody td:first-child { font-weight: 500; }
+    hr { margin: 48px 0; border: 0; border-top: 1px solid var(--line); }
+    img, svg { max-width: 100%; height: auto; }
+    @media (max-width: 860px) {
+      .topbar { padding: 8px 16px; }
+      .layout { display: block; padding: 0; }
+      nav { position: static; max-height: none; padding: 18px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+      main { border-radius: 0; border: 0; padding: 28px 16px 48px; }
+      h1 { font-size: 1.8rem; }
+    }
+    @media print {
+      /* 列印一律用淺色 token，深色模式下印出來也可讀 */
+      :root, :root[data-theme="dark"], :root:not([data-theme="light"]) { color-scheme: light;
+        --bg:#ffffff; --surface:#ffffff; --fg:#000000; --muted:#444444; --line:#cccccc; --soft:#f2f2f2;
+        --accent:#000000; --accent-soft:#f2f2f2; --code-bg:#f2f2f2; --pre-bg:#f4f4f4; --pre-fg:#111111; --pre-muted:#555555; }
+      blockquote.callout-warn, blockquote.callout-tip { background: #f2f2f2 !important; --c: #000 !important; }
+      blockquote.callout-warn > p:first-child > strong:first-child, blockquote.callout-tip > p:first-child > strong:first-child { color: #fff !important; }
+      body { background: #fff; color: #000; border-top: 0; }
+      .topbar, nav, .toc-btn, pre .copy, .hash { display: none !important; }
+      .layout { display: block; max-width: none; padding: 0; }
+      main { border: 0; padding: 0; }
+      a { color: inherit; }
+      pre { background: #f4f4f4; color: #111; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar"><button type="button" class="toc-btn toc-show" id="tocShow" aria-controls="layout" aria-expanded="false" title="展開目錄" hidden>☰ 目錄</button><span class="doc-title">SA Agent — 流程文件</span><div class="theme-seg" id="themeSeg" role="group" aria-label="配色"><button type="button" data-set="light" aria-pressed="false">淺色</button><button type="button" data-set="dark" aria-pressed="false">深色</button></div></header>
+  <div class="layout" id="layout">
+    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a><ol><li><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></li><li><a href="#to-besa-agent">To-Be：SA Agent</a></li></ol></li><li><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></li><li><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></li><li><a href="#user-flow">User Flow</a></li><li><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></li><li><a href="#round2apply回填一題">round2.apply：回填一題</a></li><li><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></li></ol></nav>
+    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 10 分鐘</span><span>7 章</span><span>更新 2026-10-03</span></p>
+<p>SA Agent 是本機網頁工具，照 <code>system-analysis</code> skill 的 Discovery 流程分析需求文件，產出分析證據、問題單與 SA 文件。
+服務啟動：執行 <code>sa_start.bat</code>，瀏覽器開 <code>http://127.0.0.1:8770</code>。規格見 <code>docs/spec.md</code>，操作說明見 <code>README.md</code>。</p>
+<p>本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 <code>index.html</code>，和程式碼同一次 commit。</p>
+<h2 id="業務流程-as-is-to-be">業務流程 As-Is / To-Be<a class="hash" href="#業務流程-as-is-to-be" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：導入 SA Agent 之前 SA 怎麼做 Discovery，導入後哪些步驟換成工具做、哪些仍由人決定。</p>
+<h3 id="as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑<a class="hash" href="#as-is在-claude-code-對話裡手動跑" aria-label="本段連結">#</a></h3>
+<pre><code class="language-mermaid">flowchart TD
+  A1[SA 拿到需求簡報] --&gt; A2[在對話裡請模型逐頁分類]
+  A2 --&gt; A3{分類有錯?}
+  A3 --&gt;|是| A2
+  A3 --&gt;|否| A4[模型自己記 ID、計數器、must_resolve_before]
+  A4 --&gt; A5[SA 手動查 DB、產 docx 問題單]
+  A5 --&gt; A6[收到答案，SA 手動改 SA-evidence.yaml、重跑 validator]
+  A6 --&gt; A7{對話中斷?}
+  A7 --&gt;|是| A8[靠對話記憶重建進度]
+  A8 --&gt; A2
+  A7 --&gt;|否| A9[交棒下游]
+  style A3 fill:#ffd7d7
+  style A4 fill:#ffd7d7
+  style A6 fill:#ffd7d7
+  style A8 fill:#ffd7d7
+</code></pre>
+<p>紅色：導入後拿掉的痛點。分類錯了要整段重來、編號與計數靠模型記、答案手動改檔、中斷後難續跑。</p>
+<h3 id="to-besa-agent">To-Be：SA Agent<a class="hash" href="#to-besa-agent" aria-label="本段連結">#</a></h3>
+<pre><code class="language-mermaid">flowchart TD
+  B1[SA 在網頁建專案、選來源檔] --&gt; B2[入口 Gate：SA 確認 intent 與 DB 環境]
+  B2 --&gt; B3[工具逐頁速讀，SA 決定要不要分析]
+  B3 --&gt; B4[工具分批五分類，每批存 checkpoint]
+  B4 --&gt; B5[工具查 DB 快照、出問題單，SA 核可]
+  B5 --&gt; B6[SA 在回填頁填答案，工具回填、重驗、出 v2]
+  B6 --&gt; B7{GATE PASS?}
+  B7 --&gt;|否| B6
+  B7 --&gt;|是| B8[工具產出 SA 文件]
+  B8 --&gt; B9[交棒 SA/impact → /spec]
+  style B4 fill:#d7f0c2
+  style B5 fill:#d7f0c2
+  style B6 fill:#d7f0c2
+  style B8 fill:#d7f0c2
+</code></pre>
+<p>綠色：改由工具做的步驟。編號、計數器、<code>must_resolve_before</code> 由程式依表推導；任一步出錯從 checkpoint 那一步重跑，不用整段重來。</p>
+<h2 id="跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）<a class="hash" href="#跨模組時序第一輪langgraph" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：一個專案從建立到產出 SA 文件，哪個元件呼叫誰、狀態存在哪、失敗時從哪裡續跑。</p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant B as 瀏覽器
+  participant M as main.py (FastAPI)
+  participant G as graph.py (LangGraph)
+  participant C as checkpoints.db
+  participant L as LLM CLI (claude.exe / codex)
+  participant Q as query.py (SQLite 快照)
+  participant V as validate-evidence.js
+
+  B-&gt;&gt;M: POST /api/projects
+  M-)G: 背景 thread 執行 graph.stream
+  G-&gt;&gt;C: 每個節點完成後存 checkpoint
+  Note over G,C: entry_gate、skim_review、questions_review 停下等人（interrupt）
+  B-&gt;&gt;M: GET /api/projects/{id}（輪詢狀態）
+  B-&gt;&gt;M: POST /resume（Gate 確認／要不要分析／核可問題單）
+  M-)G: 從 checkpoint 續跑
+  G-&gt;&gt;L: skim、classify_batch、gen_questions 呼叫 LLM
+  G-&gt;&gt;Q: gap_routing 以唯讀 SQL 查 DB 快照
+  G-&gt;&gt;V: finalize 驗證 SA-evidence.yaml
+  G-&gt;&gt;G: report 產 SA-report.md／.html
+  alt 節點拋例外
+    G--&gt;&gt;M: 記錄 error，checkpoint 停在上一個完成的節點
+    B-&gt;&gt;M: POST /retry 或在 Checkpoint 表「從這裡重跑」
+    M-)G: 從該 checkpoint 重跑，同一檔案直接覆寫
+  end
+</code></pre>
+<h2 id="跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）<a class="hash" href="#跨模組時序第二輪回填答案" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：第二輪為什麼不經過 LangGraph、存檔時依序改了哪些檔、什麼情況會被拒。</p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant B as 回填答案頁
+  participant M as main.py
+  participant R as round2.py
+  participant F as run 目錄檔案
+  participant V as validate-evidence.js
+  participant D as qdoc.py / report.py
+
+  B-&gt;&gt;M: PUT /api/projects/{id}/answers
+  Note over M: 取 _lock，流程執行中或尚未產出問題單 → 409
+  M-&gt;&gt;R: run()
+  alt v2 已發出，或答案不合規（P0／衝突延後、沒填內容）
+    R--&gt;&gt;B: 400，不寫任何檔
+  else 通過
+    R-&gt;&gt;F: 寫 SA-answers.yaml，回填 SA-evidence.yaml
+    R-&gt;&gt;V: 重跑 validator
+    R-&gt;&gt;D: 仍未解的題目產 v2；全部解完則刪掉未發出的舊 v2
+    R-&gt;&gt;F: 寫 SA-round2.yaml
+    M-&gt;&gt;D: 重產 SA 文件
+    M--&gt;&gt;B: validator 結果與 v2 路徑
+  end
+</code></pre>
+<p>第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。</p>
+<h2 id="user-flow">User Flow<a class="hash" href="#user-flow" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：SA 在網頁上每個要做選擇的地方，選了之後會走到哪裡。</p>
+<pre><code class="language-mermaid">flowchart TD
+  S([開啟 SA Agent]) --&gt; U1{新專案?}
+  U1 --&gt;|是| N[填名稱、專案目錄、代號、LLM、來源檔]
+  U1 --&gt;|否| P[在左側選專案]
+  N --&gt; G[入口 Gate]
+  G --&gt; U2{intent 要改?}
+  U2 --&gt;|是| I[intent 維護頁存檔] --&gt; G
+  U2 --&gt;|否| G2[填確認人與 DB 環境，送出]
+  G2 --&gt; U3{skim 後要分析?}
+  U3 --&gt;|否| X1([結束；之後可從 Checkpoint 表重跑])
+  U3 --&gt;|是| U4{核可問題單?}
+  U4 --&gt;|否| F[填修改意見，重新產生] --&gt; U4
+  U4 --&gt;|是| U5{v1 要發給需求方?}
+  U5 --&gt;|是| I1[標記已發出 v1]
+  U5 --&gt;|否| A
+  I1 --&gt; A[回填答案頁填答，存檔並重新驗證]
+  A --&gt; U6{還有答案要補?}
+  U6 --&gt;|是| A
+  U6 --&gt;|否| U7{v2 要發出?}
+  U7 --&gt;|是| I2[標記已發出 v2；回填頁改唯讀] --&gt; R
+  U7 --&gt;|否| R[閱讀 SA 文件，交棒下游]
+  P --&gt; G
+</code></pre>
+<h2 id="分析證據的條目關係er">分析證據的條目關係（ER）<a class="hash" href="#分析證據的條目關係er" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：<code>SA-evidence.yaml</code> 各類條目怎麼互相指，回填答案會改到哪幾類。
+不是資料庫表：每個 entity 是 YAML 的一個清單，關聯靠 id 字串。結構定義以 skill 的 <code>references/evidence-schema.md</code> 為準。</p>
+<pre><code class="language-mermaid">erDiagram
+  SOURCE ||--o{ FACT : &quot;source_refs&quot;
+  SOURCE ||--o{ INFERENCE : &quot;source_refs&quot;
+  SOURCE ||--o{ CONFLICT : &quot;source_refs&quot;
+  SOURCE ||--o{ AS_IS_GAP : &quot;source_refs&quot;
+  FACT |o--o| UNKNOWN : &quot;verify_by（簡報稱現況 → DB 查證題）&quot;
+  UNKNOWN ||--o| QUESTION : &quot;unknown_id&quot;
+  QUESTION ||--o| ANSWER : &quot;Q-id&quot;
+  CONFLICT ||--o| ANSWER : &quot;CON-id&quot;
+  SOURCE {
+    string id PK &quot;SRC-DOC／SRC-DB／SRC-ANS&quot;
+    string file
+  }
+  FACT {
+    string id PK &quot;FACT-NNN&quot;
+    string kind &quot;requirement／current_state_claim／current_state&quot;
+    string verify_by FK
+  }
+  UNKNOWN {
+    string id PK &quot;UNK-NNN，回填會改&quot;
+    string priority &quot;P0-P3&quot;
+    string resolve_by &quot;db／human／defer&quot;
+    string status &quot;open／resolved／deferred…&quot;
+    string resolution
+  }
+  QUESTION {
+    string id PK &quot;Q-NNN，SA-questions.md，不重編&quot;
+    string unknown_id FK
+  }
+  ANSWER {
+    string key PK &quot;Q-NNN 或 CON-NNN，SA-answers.yaml&quot;
+    string action &quot;answered／deferred／pending&quot;
+  }
+  CONFLICT {
+    string id PK &quot;CON-NNN，回填會改&quot;
+    string category
+    string must_resolve_before &quot;由 category 查表推導&quot;
+    string status
+  }
+  AS_IS_GAP {
+    string id PK &quot;GAP-NNN&quot;
+    string carry_to &quot;下游必須承接&quot;
+  }
+  INFERENCE {
+    string id PK &quot;INF-NNN&quot;
+    string confirmed
+  }
+</code></pre>
+<p>回填後，被處理的 UNKNOWN 與 CONFLICT 會在 <code>source_refs</code> 加上 <code>SRC-ANS#Q-NNN</code> 或 <code>SRC-ANS#CON-NNN</code>，指回 ANSWER。</p>
+<h2 id="round2apply回填一題">round2.apply：回填一題<a class="hash" href="#round2apply回填一題" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：一題答案存檔後，對應 unknown 的 status 最後停在哪裡、什麼情況會讓 material_change_count +1。</p>
+<pre><code class="language-mermaid">flowchart TD
+  S([存檔並重新驗證]) --&gt; I{v2 已發出?}
+  I --&gt;|是| E1([拒絕，不寫檔])
+  I --&gt;|否| C{P0 或衝突選延後，或沒填內容?}
+  C --&gt;|是| E2([拒絕，回傳錯誤])
+  C --&gt;|否| A{這題的處理方式}
+  A --&gt;|已回答，現況查證題| D1[resolution 記人工回覆；原本延後則改回 open]
+  D1 --&gt; O1([status 停在 open，留在 v2])
+  A --&gt;|已回答| R1([status := resolved，加 SRC-ANS#Q])
+  A --&gt;|延後| R2([status := deferred，加 SRC-ANS#Q])
+  A --&gt;|仍待問| P{之前已由答案處理過?}
+  P --&gt;|否| R3([不變])
+  P --&gt;|是| M{原本不是 open 且有 resolution?}
+  M --&gt;|是| MC[material_change_count +1] --&gt; R4
+  M --&gt;|否| R4([移除 SRC-ANS#Q，status := open，resolution := null])
+</code></pre>
+<h2 id="round2apply回填一筆衝突">round2.apply：回填一筆衝突<a class="hash" href="#round2apply回填一筆衝突" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：衝突在回填頁能怎麼處理、什麼時候算推翻。</p>
+<pre><code class="language-mermaid">flowchart TD
+  S([逐筆衝突]) --&gt; K{must_resolve_before 非空?}
+  K --&gt;|否| X([不在回填頁處理])
+  K --&gt;|是| A{處理方式}
+  A --&gt;|已釐清| R1([status := resolved，寫 resolution，加 SRC-ANS#CON])
+  A --&gt;|仍待問| P{之前已釐清過?}
+  P --&gt;|否| R2([不變])
+  P --&gt;|是| M{原本不是 open?}
+  M --&gt;|是| MC[material_change_count +1] --&gt; R3
+  M --&gt;|否| R3([移除 SRC-ANS#CON，status := open，resolution := null])
+</code></pre>
+<p>衝突不能延後：延後等於繞過 GATE，在存檔前就會被擋。</p>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+document.querySelectorAll("pre > code.language-mermaid").forEach(c => {
+  const d = document.createElement("div");
+  d.className = "mermaid";
+  d.textContent = c.textContent;
+  c.parentElement.replaceWith(d);
+});
+mermaid.initialize({ startOnLoad: true });
+</script>
+
+<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-03 09:55</footer></main>
+  </div>
+<script>
+(function () {
+  // 目錄收起／展開（記在 localStorage）、目前段落標示、程式碼複製。全部沒有動畫。
+  var KEY = "md2html-toc-collapsed";
+  var layout = document.getElementById("layout");
+  var hide = document.getElementById("tocHide");
+  var show = document.getElementById("tocShow");
+  if (layout && hide && show) {
+    var apply = function (collapsed) {
+      layout.classList.toggle("toc-collapsed", collapsed);
+      show.hidden = !collapsed;   // 由 JS 控制，不依賴 CSS :has()（舊 WebView 不支援）
+      hide.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      show.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (e) {}
+    };
+    var saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) {}
+    if (saved === "1" || (saved === null && window.innerWidth <= 860)) apply(true);   // 手機預設收起，內文先出現
+    else show.hidden = true;
+    hide.addEventListener("click", function () { apply(true); show.focus(); });
+    show.addEventListener("click", function () { apply(false); hide.focus(); });
+  }
+
+  // 目前段落：捲過的最後一個 h2/h3 對應的目錄項目加 .active
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav[aria-label="文件目錄"] a[href^="#"]'));
+  var heads = links.map(function (a) {
+    var id = a.getAttribute("href").slice(1);
+    try { id = decodeURIComponent(id); } catch (e) {}   // 標題含 % 時解碼失敗就用原值，不讓整段腳本停掉
+    return document.getElementById(id);
+  });
+  var tops = Array.prototype.slice.call(document.querySelectorAll('nav[aria-label="文件目錄"] > ol > li'));
+  var pos = document.getElementById("tocPos");
+  function spy() {
+    var cur = 0, line = 96;
+    heads.forEach(function (h, i) { if (h && h.getBoundingClientRect().top <= line) cur = i; });
+    links.forEach(function (a, i) {
+      var on = i === cur;
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "location"); else a.removeAttribute("aria-current");
+    });
+    if (pos) {   // 目前所在的 h2 是第幾節
+      var top = links[cur] && links[cur].closest("nav > ol > li");
+      var idx = tops.indexOf(top);
+      pos.textContent = idx >= 0 ? (idx + 1) + " / " + tops.length : "";
+    }
+  }
+  if (links.length) { window.addEventListener("scroll", spy, { passive: true }); spy(); }
+
+  // 提示框：> **注意** …、> 提示：… 這類引言依開頭字詞分成警告與提示兩種樣式
+  document.querySelectorAll("main blockquote").forEach(function (q) {
+    var head = (q.textContent || "").trim().slice(0, 4);
+    if (/^(注意|警告|重要|禁止)/.test(head)) q.classList.add("callout-warn");
+    else if (/^(提示|說明|備註|補充|Tip|Note)/i.test(head)) q.classList.add("callout-tip");
+  });
+
+  // 程式碼區塊：語言標籤與複製鈕
+  document.querySelectorAll("main pre").forEach(function (pre) {
+    var code = pre.querySelector("code");
+    var m = code && /language-([\w+-]+)/.exec(code.className);
+    if (m) pre.setAttribute("data-lang", m[1]);
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "copy"; btn.textContent = "複製";
+    btn.setAttribute("aria-label", "複製這段程式碼");
+    btn.addEventListener("click", function () {
+      var text = (code || pre).innerText;
+      function selectCode() {   // 剪貼簿不可用時，至少把整段程式碼選起來，按 Ctrl+C 即可
+        var r = document.createRange(); r.selectNodeContents(code || pre);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      }
+      function done(ok) {
+        if (!ok) selectCode();
+        btn.textContent = ok ? "已複製" : "已選取，按 Ctrl+C";
+        setTimeout(function () { btn.textContent = "複製"; }, 2000);
+      }
+      try { navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); }); } catch (e) { done(false); }
+    });
+    pre.appendChild(btn);
+  });
+})();
+</script>
+<script>
+(function () {
+  // 深淺色：預設跟系統；按鈕切換後記在 localStorage（md2html-theme）
+  var seg = document.getElementById("themeSeg"), root = document.documentElement;
+  if (!seg) return;
+  var btns = seg.querySelectorAll("button[data-set]");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function isDark() { var t = root.getAttribute("data-theme"); return t ? t === "dark" : !!(mq && mq.matches); }
+  function paint() {
+    var cur = isDark() ? "dark" : "light";
+    for (var i = 0; i < btns.length; i++) btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-set") === cur ? "true" : "false");
+  }
+  for (var i = 0; i < btns.length; i++) btns[i].addEventListener("click", function () {
+    var next = this.getAttribute("data-set");
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("md2html-theme", next); } catch (e) {}
+    paint();
+  });
+  if (mq && mq.addEventListener) mq.addEventListener("change", paint);
+  paint();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,253 @@
+# SA Agent — 流程文件
+
+SA Agent 是本機網頁工具，照 `system-analysis` skill 的 Discovery 流程分析需求文件，產出分析證據、問題單與 SA 文件。
+服務啟動：執行 `sa_start.bat`，瀏覽器開 `http://127.0.0.1:8770`。規格見 `docs/spec.md`，操作說明見 `README.md`。
+
+本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 `index.html`，和程式碼同一次 commit。
+
+## 業務流程 As-Is / To-Be
+
+這張圖回答：導入 SA Agent 之前 SA 怎麼做 Discovery，導入後哪些步驟換成工具做、哪些仍由人決定。
+
+### As-Is：在 Claude Code 對話裡手動跑
+
+```mermaid
+flowchart TD
+  A1[SA 拿到需求簡報] --> A2[在對話裡請模型逐頁分類]
+  A2 --> A3{分類有錯?}
+  A3 -->|是| A2
+  A3 -->|否| A4[模型自己記 ID、計數器、must_resolve_before]
+  A4 --> A5[SA 手動查 DB、產 docx 問題單]
+  A5 --> A6[收到答案，SA 手動改 SA-evidence.yaml、重跑 validator]
+  A6 --> A7{對話中斷?}
+  A7 -->|是| A8[靠對話記憶重建進度]
+  A8 --> A2
+  A7 -->|否| A9[交棒下游]
+  style A3 fill:#ffd7d7
+  style A4 fill:#ffd7d7
+  style A6 fill:#ffd7d7
+  style A8 fill:#ffd7d7
+```
+
+紅色：導入後拿掉的痛點。分類錯了要整段重來、編號與計數靠模型記、答案手動改檔、中斷後難續跑。
+
+### To-Be：SA Agent
+
+```mermaid
+flowchart TD
+  B1[SA 在網頁建專案、選來源檔] --> B2[入口 Gate：SA 確認 intent 與 DB 環境]
+  B2 --> B3[工具逐頁速讀，SA 決定要不要分析]
+  B3 --> B4[工具分批五分類，每批存 checkpoint]
+  B4 --> B5[工具查 DB 快照、出問題單，SA 核可]
+  B5 --> B6[SA 在回填頁填答案，工具回填、重驗、出 v2]
+  B6 --> B7{GATE PASS?}
+  B7 -->|否| B6
+  B7 -->|是| B8[工具產出 SA 文件]
+  B8 --> B9[交棒 SA/impact → /spec]
+  style B4 fill:#d7f0c2
+  style B5 fill:#d7f0c2
+  style B6 fill:#d7f0c2
+  style B8 fill:#d7f0c2
+```
+
+綠色：改由工具做的步驟。編號、計數器、`must_resolve_before` 由程式依表推導；任一步出錯從 checkpoint 那一步重跑，不用整段重來。
+
+## 跨模組時序：第一輪（LangGraph）
+
+這張圖回答：一個專案從建立到產出 SA 文件，哪個元件呼叫誰、狀態存在哪、失敗時從哪裡續跑。
+
+```mermaid
+sequenceDiagram
+  participant B as 瀏覽器
+  participant M as main.py (FastAPI)
+  participant G as graph.py (LangGraph)
+  participant C as checkpoints.db
+  participant L as LLM CLI (claude.exe / codex)
+  participant Q as query.py (SQLite 快照)
+  participant V as validate-evidence.js
+
+  B->>M: POST /api/projects
+  M-)G: 背景 thread 執行 graph.stream
+  G->>C: 每個節點完成後存 checkpoint
+  Note over G,C: entry_gate、skim_review、questions_review 停下等人（interrupt）
+  B->>M: GET /api/projects/{id}（輪詢狀態）
+  B->>M: POST /resume（Gate 確認／要不要分析／核可問題單）
+  M-)G: 從 checkpoint 續跑
+  G->>L: skim、classify_batch、gen_questions 呼叫 LLM
+  G->>Q: gap_routing 以唯讀 SQL 查 DB 快照
+  G->>V: finalize 驗證 SA-evidence.yaml
+  G->>G: report 產 SA-report.md／.html
+  alt 節點拋例外
+    G-->>M: 記錄 error，checkpoint 停在上一個完成的節點
+    B->>M: POST /retry 或在 Checkpoint 表「從這裡重跑」
+    M-)G: 從該 checkpoint 重跑，同一檔案直接覆寫
+  end
+```
+
+## 跨模組時序：第二輪（回填答案）
+
+這張圖回答：第二輪為什麼不經過 LangGraph、存檔時依序改了哪些檔、什麼情況會被拒。
+
+```mermaid
+sequenceDiagram
+  participant B as 回填答案頁
+  participant M as main.py
+  participant R as round2.py
+  participant F as run 目錄檔案
+  participant V as validate-evidence.js
+  participant D as qdoc.py / report.py
+
+  B->>M: PUT /api/projects/{id}/answers
+  Note over M: 取 _lock，流程執行中或尚未產出問題單 → 409
+  M->>R: run()
+  alt v2 已發出，或答案不合規（P0／衝突延後、沒填內容）
+    R-->>B: 400，不寫任何檔
+  else 通過
+    R->>F: 寫 SA-answers.yaml，回填 SA-evidence.yaml
+    R->>V: 重跑 validator
+    R->>D: 仍未解的題目產 v2；全部解完則刪掉未發出的舊 v2
+    R->>F: 寫 SA-round2.yaml
+    M->>D: 重產 SA 文件
+    M-->>B: validator 結果與 v2 路徑
+  end
+```
+
+第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。
+
+## User Flow
+
+這張圖回答：SA 在網頁上每個要做選擇的地方，選了之後會走到哪裡。
+
+```mermaid
+flowchart TD
+  S([開啟 SA Agent]) --> U1{新專案?}
+  U1 -->|是| N[填名稱、專案目錄、代號、LLM、來源檔]
+  U1 -->|否| P[在左側選專案]
+  N --> G[入口 Gate]
+  G --> U2{intent 要改?}
+  U2 -->|是| I[intent 維護頁存檔] --> G
+  U2 -->|否| G2[填確認人與 DB 環境，送出]
+  G2 --> U3{skim 後要分析?}
+  U3 -->|否| X1([結束；之後可從 Checkpoint 表重跑])
+  U3 -->|是| U4{核可問題單?}
+  U4 -->|否| F[填修改意見，重新產生] --> U4
+  U4 -->|是| U5{v1 要發給需求方?}
+  U5 -->|是| I1[標記已發出 v1]
+  U5 -->|否| A
+  I1 --> A[回填答案頁填答，存檔並重新驗證]
+  A --> U6{還有答案要補?}
+  U6 -->|是| A
+  U6 -->|否| U7{v2 要發出?}
+  U7 -->|是| I2[標記已發出 v2；回填頁改唯讀] --> R
+  U7 -->|否| R[閱讀 SA 文件，交棒下游]
+  P --> G
+```
+
+## 分析證據的條目關係（ER）
+
+這張圖回答：`SA-evidence.yaml` 各類條目怎麼互相指，回填答案會改到哪幾類。
+不是資料庫表：每個 entity 是 YAML 的一個清單，關聯靠 id 字串。結構定義以 skill 的 `references/evidence-schema.md` 為準。
+
+```mermaid
+erDiagram
+  SOURCE ||--o{ FACT : "source_refs"
+  SOURCE ||--o{ INFERENCE : "source_refs"
+  SOURCE ||--o{ CONFLICT : "source_refs"
+  SOURCE ||--o{ AS_IS_GAP : "source_refs"
+  FACT |o--o| UNKNOWN : "verify_by（簡報稱現況 → DB 查證題）"
+  UNKNOWN ||--o| QUESTION : "unknown_id"
+  QUESTION ||--o| ANSWER : "Q-id"
+  CONFLICT ||--o| ANSWER : "CON-id"
+  SOURCE {
+    string id PK "SRC-DOC／SRC-DB／SRC-ANS"
+    string file
+  }
+  FACT {
+    string id PK "FACT-NNN"
+    string kind "requirement／current_state_claim／current_state"
+    string verify_by FK
+  }
+  UNKNOWN {
+    string id PK "UNK-NNN，回填會改"
+    string priority "P0-P3"
+    string resolve_by "db／human／defer"
+    string status "open／resolved／deferred…"
+    string resolution
+  }
+  QUESTION {
+    string id PK "Q-NNN，SA-questions.md，不重編"
+    string unknown_id FK
+  }
+  ANSWER {
+    string key PK "Q-NNN 或 CON-NNN，SA-answers.yaml"
+    string action "answered／deferred／pending"
+  }
+  CONFLICT {
+    string id PK "CON-NNN，回填會改"
+    string category
+    string must_resolve_before "由 category 查表推導"
+    string status
+  }
+  AS_IS_GAP {
+    string id PK "GAP-NNN"
+    string carry_to "下游必須承接"
+  }
+  INFERENCE {
+    string id PK "INF-NNN"
+    string confirmed
+  }
+```
+
+回填後，被處理的 UNKNOWN 與 CONFLICT 會在 `source_refs` 加上 `SRC-ANS#Q-NNN` 或 `SRC-ANS#CON-NNN`，指回 ANSWER。
+
+## round2.apply：回填一題
+
+這張圖回答：一題答案存檔後，對應 unknown 的 status 最後停在哪裡、什麼情況會讓 material_change_count +1。
+
+```mermaid
+flowchart TD
+  S([存檔並重新驗證]) --> I{v2 已發出?}
+  I -->|是| E1([拒絕，不寫檔])
+  I -->|否| C{P0 或衝突選延後，或沒填內容?}
+  C -->|是| E2([拒絕，回傳錯誤])
+  C -->|否| A{這題的處理方式}
+  A -->|已回答，現況查證題| D1[resolution 記人工回覆；原本延後則改回 open]
+  D1 --> O1([status 停在 open，留在 v2])
+  A -->|已回答| R1([status := resolved，加 SRC-ANS#Q])
+  A -->|延後| R2([status := deferred，加 SRC-ANS#Q])
+  A -->|仍待問| P{之前已由答案處理過?}
+  P -->|否| R3([不變])
+  P -->|是| M{原本不是 open 且有 resolution?}
+  M -->|是| MC[material_change_count +1] --> R4
+  M -->|否| R4([移除 SRC-ANS#Q，status := open，resolution := null])
+```
+
+## round2.apply：回填一筆衝突
+
+這張圖回答：衝突在回填頁能怎麼處理、什麼時候算推翻。
+
+```mermaid
+flowchart TD
+  S([逐筆衝突]) --> K{must_resolve_before 非空?}
+  K -->|否| X([不在回填頁處理])
+  K -->|是| A{處理方式}
+  A -->|已釐清| R1([status := resolved，寫 resolution，加 SRC-ANS#CON])
+  A -->|仍待問| P{之前已釐清過?}
+  P -->|否| R2([不變])
+  P -->|是| M{原本不是 open?}
+  M -->|是| MC[material_change_count +1] --> R3
+  M -->|否| R3([移除 SRC-ANS#CON，status := open，resolution := null])
+```
+
+衝突不能延後：延後等於繞過 GATE，在存檔前就會被擋。
+
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+document.querySelectorAll("pre > code.language-mermaid").forEach(c => {
+  const d = document.createElement("div");
+  d.className = "mermaid";
+  d.textContent = c.textContent;
+  c.parentElement.replaceWith(d);
+});
+mermaid.initialize({ startOnLoad: true });
+</script>

@@ -45,7 +45,7 @@ const api = async (url, opt = {}) => {
 };
 
 // graph.py 的節點順序；*_review 與 entry_gate 是等人確認的 interrupt
-const NODES = ["entry_gate", "ingest", "skim", "skim_review", "classify_batch", "gap_routing", "gen_questions", "questions_review", "finalize"];
+const NODES = ["entry_gate", "ingest", "skim", "skim_review", "classify_batch", "gap_routing", "gen_questions", "questions_review", "finalize", "report"];
 const GATES = new Set(["entry_gate", "skim_review", "questions_review"]);
 
 function projState(p) {
@@ -86,7 +86,7 @@ async function refresh() {
   const hist = await api(`/api/projects/${current}/history`);
   $("detail").innerHTML = `<div class="cardbar"><button class="secondary small" onclick="setAllCollapsed(false)" title="全部展開">＋ 全部展開</button>`
     + `<button class="secondary small" onclick="setAllCollapsed(true)" title="全部收起">－ 全部收起</button></div>`
-    + statusHtml(s) + interruptHtml(s) + nextStepsHtml(s) + outputsHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
+    + statusHtml(s) + settingsHtml(s) + interruptHtml(s) + nextStepsHtml(s) + outputsHtml(s) + resultHtml(s) + historyHtml(hist, s.run.running);
   makeCollapsible($("detail"));
   if (s.interrupt?.step === "entry_gate" && !s.run.running) loadIntentStatus();
   if (s.run.running) timer = setTimeout(refresh, 2000);
@@ -96,7 +96,7 @@ async function refresh() {
 const NODE_LABELS = {
   entry_gate: "入口確認", ingest: "讀取來源", skim: "全篇速讀", skim_review: "確認是否分析",
   classify_batch: "五分類", gap_routing: "缺口分流＋DB 查證", gen_questions: "產生問題單",
-  questions_review: "審核問題單", finalize: "產出問題單＋驗證",
+  questions_review: "審核問題單", finalize: "產出問題單＋驗證", report: "產生 SA 文件",
 };
 function flowHtml(s) {
   const r = s.run;
@@ -127,6 +127,7 @@ const STEP_INFO = {
   gen_questions: ["把要問人的未知寫成問題單，標 P0／P1／P2。", "SA-questions.md", "不用操作。"],
   questions_review: ["在畫面上預覽問題單。", "（無檔案）", "看過題目：可以就按「核可，產生 v1 問題單」；要調整就填修改意見，按「依意見重新產生」。"],
   finalize: ["產生問題單網頁版與 Markdown 版，並用 validator 檢查分析能不能進下一階段。", "SA-questions_v1.html、SA-questions_v1.md、validator 結果", "看下方「下一步」區塊；拿到答案後到回填答案頁做第二輪。"],
+  report: ["把分析證據、問題單答案、intent 整理成給人讀的系統分析文件。第二輪存檔後會自動重產。", "SA-report.html、SA-report.md", "開啟 SA-report.html 閱讀；直接改過分析證據時，在「產出檔案」按「重產 SA 文件」。"],
 };
 function showStep(n) {
   const box = $("step-info");
@@ -138,6 +139,25 @@ function showStep(n) {
   box.innerHTML = `<b>${NODES.indexOf(n) + 1}. ${NODE_LABELS[n]}</b> <span class="mono muted">${n}</span>
     <dl class="kv"><dt>在做什麼</dt><dd>${esc(does)}</dd><dt>產出</dt><dd>${esc(out)}</dd><dt>你要做什麼</dt><dd>${esc(you)}</dd></dl>`;
   box.hidden = false;
+}
+
+// 建專案時填的設定，唯讀；建立後不能改（改了會和已產出的分析對不上）
+function settingsHtml(s) {
+  const p = s.project;
+  if (!p?.id) return "";
+  const files = (p.files || []).map((f) => `<div class="mono">${esc(f)}</div>`).join("");
+  return `<section><h2>專案設定</h2>
+    <dl class="kv">
+      <dt>名稱</dt><dd>${esc(p.name)}</dd>
+      <dt>專案代號</dt><dd class="mono">${esc(p.code)}</dd>
+      <dt>專案目錄</dt><dd class="mono">${esc(p.workspace)}</dd>
+      <dt>intent 檔</dt><dd class="mono">${esc(p.intent_path)}</dd>
+      <dt>分析用的 LLM</dt><dd>${esc(p.llm_label)}</dd>
+      <dt>來源檔</dt><dd>${files || "—"}</dd>
+      <dt>建立時間</dt><dd class="mono">${esc((p.created || "").replace("T", " "))}</dd>
+      <dt>專案 ID</dt><dd class="mono">${esc(p.id)}</dd>
+    </dl>
+    <div class="muted">建立後不能修改。要換來源檔或 LLM，請另建專案。</div></section>`;
 }
 
 function statusHtml(s) {
@@ -211,7 +231,7 @@ function outputsHtml(s) {
     ? `<div class="note">skim 判定不跑 Discovery，所以只有來源快照與頁面索引；分析證據只有來源清單，不會產生問題單。判定理由見頁面索引開頭。</div>` : "";
   return `<section><h2>產出檔案</h2>${note}
     <ul class="outputs">${s.outputs.map((o) => `<li class="${o.exists ? "" : "missing"}">
-      <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span>${issueHtml(s, o)}</div>
+      <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span>${issueHtml(s, o)}${reportBtn(s, o)}</div>
       <div class="muted">${esc(o.purpose)}</div>
       <div class="mono path">${esc(o.path)}</div></li>`).join("")}</ul></section>`;
 }
@@ -228,6 +248,15 @@ function issueHtml(s, o) {
 async function issue(n) {
   if (!confirm(`把 v${n} 問題單標記為已發出？\n會複製到 issued/，之後 v${n} 不能再重產${n === 2 ? "，回填答案頁也不能再存檔" : ""}。無法從畫面復原。`)) return;
   try { await api(`/api/projects/${current}/issue/${n}`, { method: "POST" }); refresh(); } catch (e) { alert(e.message); }
+}
+
+// SA 文件旁：重產按鈕（分析證據被直接修改後用）
+function reportBtn(s, o) {
+  if (!/SA-report\.html$/.test(o.path) || !s.result || s.run.running || s.next.length) return "";
+  return `<button class="secondary small push" onclick="regenReport()">${o.exists ? "重產 SA 文件" : "產生 SA 文件"}</button>`;
+}
+async function regenReport() {
+  try { await api(`/api/projects/${current}/report`, { method: "POST" }); refresh(); } catch (e) { alert(e.message); }
 }
 
 function docLink(d) {
@@ -253,6 +282,7 @@ function nextStepsHtml(s) {
   if (v.code === 0) {
     return `<section><h2>下一步</h2><div class="note ok">分析已收斂（GATE PASS），可以進下一階段。</div>
       <ol class="steps">
+        ${(() => { const rp = (s.outputs || []).find((o) => /SA-report\.html$/.test(o.path)); return rp?.exists ? `<li>閱讀 SA 文件：<span class="mono">${esc(rp.path)}</span>（同目錄另有 .md）</li>` : ""; })()}
         <li>先做 SA/impact：以 <span class="mono">SA-evidence.yaml</span> 已解決的項目為準，找出這次會動到的 EBS 物件與相依（需要時用 <span class="mono">ebs-brownfield</span>）。</li>
         <li>再交 <span class="mono">/spec</span> 寫 <span class="mono">SD-spec.md</span>（不放在 docs/sa/）：只能沿用已解決、或已假設且有具名負責人的項目；來源保留 SRC-ANS#Q-xxx（人工答案）與 SRC-DB#（DB 查證）；現況落差（as_is_gaps）要照 carry_to 帶進下游，不能漏掉。</li>
         ${r2?.remaining ? `<li>還有 ${r2.remaining} 題非 P0 未解，已整理成 v2 問題單：${docLink(r2.doc)}</li>` : ""}
@@ -357,7 +387,7 @@ async function loadLlms() {
 // ---------- 可收疊卡片 ----------
 // 每個有標題的 section 點標題列收起／展開。預設：要動手的展開，參考資料（已處理）收起；
 // 使用者點過的以使用者為準，存 localStorage（key sa-collapsed，以標題為鍵），refresh 重繪後維持。
-const COLLAPSED_BY_DEFAULT = ["產出檔案", "驗證", "Checkpoint"];
+const COLLAPSED_BY_DEFAULT = ["專案設定", "產出檔案", "驗證", "Checkpoint"];
 let collapsedPref = {};
 try { collapsedPref = JSON.parse(localStorage.getItem("sa-collapsed") || "{}"); } catch { collapsedPref = {}; }
 function cardKey(head) {

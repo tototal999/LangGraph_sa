@@ -10,7 +10,7 @@ import yaml
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from . import config, ingest, qdoc, rules
+from . import config, ingest, qdoc, report, rules
 from . import intent as intent_md
 from .deps import Deps
 from .schemas import ClassifyOut, DbJudgeOut, IntentDraftOut, QuestionsOut, RoutingOut, SkimOut
@@ -557,12 +557,19 @@ def build_graph(deps: Deps, checkpointer=None):
         result["validator"] = validate(evidence_path)
         return {"result": result}
 
+    # ---------- SA 文件 ----------
+    def report_node(state: SAState) -> dict:
+        intent = Path(state["workspace"]) / "intent" / f"{state['code']}.md"
+        doc = report.write(state["run_dir"], state["attempt_dir"], state.get("project_name") or state["code"],
+                           intent, state["result"]["validator"])
+        return {"result": {**state["result"], "report": doc}}
+
     # ---------- 組圖 ----------
     g = StateGraph(SAState)
     for name, fn in [("entry_gate", entry_gate), ("ingest", ingest_node), ("skim", skim),
                      ("skim_review", skim_review), ("classify_batch", classify_batch),
                      ("gap_routing", gap_routing), ("gen_questions", gen_questions),
-                     ("questions_review", questions_review), ("finalize", finalize)]:
+                     ("questions_review", questions_review), ("finalize", finalize), ("report", report_node)]:
         g.add_node(name, fn)
     g.add_edge(START, "entry_gate")
     g.add_edge("entry_gate", "ingest")
@@ -577,7 +584,8 @@ def build_graph(deps: Deps, checkpointer=None):
     g.add_edge("gen_questions", "questions_review")
     g.add_conditional_edges("questions_review", lambda s: "finalize" if s["approved"] else "gen_questions",
                             ["finalize", "gen_questions"])
-    g.add_edge("finalize", END)
+    g.add_edge("finalize", "report")
+    g.add_edge("report", END)
     return g.compile(checkpointer=checkpointer)
 
 
