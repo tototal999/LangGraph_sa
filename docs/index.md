@@ -39,18 +39,18 @@ flowchart TD
   B2 --> B3[工具逐頁速讀，SA 決定要不要分析]
   B3 --> B4[工具分批五分類，每批存 checkpoint]
   B4 --> B5[工具查 DB 快照、出問題單，SA 核可]
-  B5 --> B6[SA 在回填頁填答案，工具回填、重驗、出 v2]
+  B5 --> B6[工具驗證，產出或更新 SA 文件]
   B6 --> B7{GATE PASS?}
-  B7 -->|否| B6
-  B7 -->|是| B8[工具產出 SA 文件]
-  B8 --> B9[交棒 SA/impact → /spec]
+  B7 -->|否| B8[SA 在回填頁填答案，工具回填、出 v2]
+  B8 --> B6
+  B7 -->|是| B9[交棒 SA/impact → /spec]
   style B4 fill:#d7f0c2
   style B5 fill:#d7f0c2
   style B6 fill:#d7f0c2
   style B8 fill:#d7f0c2
 ```
 
-綠色：改由工具做的步驟。編號、計數器、`must_resolve_before` 由程式依表推導；任一步出錯從 checkpoint 那一步重跑，不用整段重來。
+綠色：改由工具做的步驟。SA 文件在每次驗證後都會重產，GATE BLOCKED 時也有；第一輪就 PASS 的專案不經過回填。編號、計數器、`must_resolve_before` 由程式依表推導；任一步出錯從 checkpoint 那一步重跑，不用整段重來。
 
 ## 跨模組時序：第一輪（LangGraph）
 

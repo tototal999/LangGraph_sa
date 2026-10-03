@@ -337,9 +337,15 @@ def test_report_marks_overruled_facts():
     facts = {i["id"]: i for i in next(s for s in secs if s["title"] == "需求與現況")["items"]}
     assert facts["FACT-001"]["flag"] and not facts["FACT-002"]["flag"]
     md = report.render_md(secs, "P SA")
-    assert "⚠ **FACT-001**" in md and "被 CON-001 推翻" in md
+    assert "⚠ **FACT-001**" in md and "出現在已裁決的 CON-001" in md
     assert "（Q-001） Wiki 要不要人工確認？" in md and "GATE PASS" in md and "需求.md p-004" in md
     assert "<html" in report.render_html(secs, "P SA")
+    # 已確認的推論列在已定案事項，未確認的列在未決
+    ev["inferences"] = [{"id": "INF-001", "statement": "ERP 是資料擁有者", "confirmed": True, "rationale": "Q-001 確認", "source_refs": []},
+                        {"id": "INF-002", "statement": "可能不限 PO", "confirmed": False, "source_refs": []}]
+    secs = report.build(ev, [], None, {"code": 0}, "P")
+    ids = lambda title: [i["id"] for i in next(s for s in secs if s["title"] == title)["items"]]
+    assert "INF-001" in ids("已定案事項") and "INF-002" in ids("未決與延後") and "INF-001" not in ids("未決與延後")
 
 
 def test_missing_intent_is_drafted_and_gated(ws):

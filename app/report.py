@@ -37,7 +37,7 @@ def build(evidence: dict, questions: list[dict], intent: Optional[intent_md.Inte
     q_of = {q.get("unknown_id"): q for q in questions}
     prov = ev.get("provenance", {})
     passed = validator.get("code") == 0
-    # 已解決衝突點名的 FACT：來源原文被裁決推翻，需求章節要註明
+    # 已解決衝突點名的 FACT：只標「涉及裁決」。點名不代表被推翻（衝突兩邊的 FACT 都會被點名），要看裁決內容
     overruled = {}
     for c in conflicts:
         if c.get("status") == "resolved":
@@ -68,7 +68,7 @@ def build(evidence: dict, questions: list[dict], intent: Optional[intent_md.Inte
     secs.append({"title": "需求與現況", "items": [{
         "id": f["id"], "head": f["statement"],
         "lines": [("類型", KIND.get(f.get("kind"), f.get("kind", "")))]
-                 + ([("受裁決影響", f"部分或全部內容被 {'、'.join(overruled[f['id']])} 推翻，以「衝突與裁決」的裁決為準")] if f["id"] in overruled else []),
+                 + ([("涉及裁決", f"出現在已裁決的 {'、'.join(overruled[f['id']])}，是否仍適用以「衝突與裁決」的裁決內容為準")] if f["id"] in overruled else []),
         "refs": f.get("source_refs", []), "flag": f["id"] in overruled} for f in facts]})
 
     def answered(u):
@@ -80,9 +80,11 @@ def build(evidence: dict, questions: list[dict], intent: Optional[intent_md.Inte
                 "lines": [("優先級", u.get("priority", ""))] + lines, "refs": u.get("source_refs", []),
                 "tag": (q or {}).get("id")}
 
-    done = [u for u in unknowns if u.get("status") in ("resolved", "assumed")]
-    secs.append({"title": "已定案事項", "items": [answered(u) for u in done],
-                 "note": None if done else "沒有已解決的未知。"})
+    done = [answered(u) for u in unknowns if u.get("status") in ("resolved", "assumed")]
+    done += [{"id": i["id"], "head": i.get("statement", ""),
+              "lines": [("類型", "推論，已確認"), ("理由", i.get("rationale", ""))], "refs": i.get("source_refs", [])}
+             for i in infs if i.get("confirmed")]
+    secs.append({"title": "已定案事項", "items": done, "note": None if done else "沒有已解決的未知或已確認的推論。"})
 
     secs.append({"title": "衝突與裁決", "items": [{
         "id": c["id"], "head": c.get("description", ""),
@@ -120,7 +122,7 @@ def build(evidence: dict, questions: list[dict], intent: Optional[intent_md.Inte
         nxt = ["先做 SA/impact：以本文件的已定案事項為準，找出會動到的系統物件與相依（EBS 物件用 ebs-brownfield）。",
                "再交 /spec 寫 SD-spec.md（不放在 docs/sa/）：只能沿用已解決、或採預設且有具名風險承擔人的項目；"
                "來源保留 SRC-ANS#Q-xxx 與 SRC-DB#；現況落差依「交給」帶進下游。",
-               "標「受裁決影響」的需求，寫規格時要依「衝突與裁決」刪掉被推翻的部分。"]
+               "標「涉及裁決」的需求，寫規格前先對照「衝突與裁決」，被裁決排除的內容不得寫進規格。"]
     else:
         nxt = ["回到 SA Agent 處理未解的 P0 與衝突（回填答案頁），重新驗證到 GATE PASS 後再交棒。",
                "問不到答案的 P0 另開查證（spike）。"]
