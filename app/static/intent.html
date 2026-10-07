@@ -68,14 +68,13 @@ function intentFormHtml(f) {
   const secs = SECTION_NAMES.map((n, i) => {
     const s = f.sections[n] || { text: "", confirmed: false };
     return `<div class="isec" data-name="${esc(n)}">
-      <div class="isec-head"><label for="is-${i}">${esc(n)}</label>
-        <span class="check push"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""}><label for="is-ok-${i}">已確認</label></span></div>
+      <div class="isec-head"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""} title="已確認" aria-label="「${esc(n)}」已確認"><label for="is-${i}">${esc(n)}</label></div>
       <div class="muted">${esc(HINTS[n] || "")}</div>
       <textarea id="is-${i}" class="is-text" rows="4" placeholder="${esc(EXAMPLES[n])}">${esc(s.text)}</textarea></div>`;
   }).join("");
   return `<div class="note">
       intent 是這個需求的「原始說法」：提出者遇到什麼困難、想要什麼結果、有哪些限制。SA 分析會拿它對照來源文件。<br>
-      每一段：讀過、補齊或修正內容後，勾右邊的「已確認」。開頭是「&gt;」的句子是從來源文件逐字摘出的原文，可保留、修改或刪除。<br>
+      每一段：讀過、補齊或修正內容後，勾標題左邊的方框（已確認）；都看過可以勾上方的「全部已確認」。開頭是「&gt;」的句子是從來源文件逐字摘出的原文，可保留、修改或刪除。<br>
       「問題」和「期望結果」一定要有內容；P0 題目一定要填答案。全部完成，底部會顯示「intent 已可通過 Gate 檢查」。
     </div>
     <div class="igrid">
@@ -85,10 +84,10 @@ function intentFormHtml(f) {
       <div class="field"><label for="i-status">狀態</label><select id="i-status">${["draft", "accepted", "closed"].map((x) =>
         `<option ${x === f.status ? "selected" : ""}>${x}</option>`).join("")}</select></div>
     </div>
+    <div class="check"><input type="checkbox" id="i-all-ok" oninput="setAllConfirmed(this.checked)"><label for="i-all-ok">全部已確認（下列 4 段與待答問題）</label></div>
     ${secs}
     <div class="isec">
-      <div class="isec-head"><span class="lbl">待答問題</span>
-        <span class="check push"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""}><label for="iq-ok">已確認</label></span></div>
+      <div class="isec-head"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""} title="已確認" aria-label="「待答問題」已確認"><span class="lbl">待答問題</span></div>
       <div class="muted">P0＝不答就不能動工，且答錯不可逆；其餘標 P1。P0 每題都要填答案，且不可刪除。</div>
       <div id="iq-list" class="qlist">${f.questions.map(qRowHtml).join("")}</div>
       <div class="actions"><button class="secondary small" onclick="addQuestion()">新增題目</button></div>
@@ -120,9 +119,15 @@ function collectIntent() {
     questions_confirmed: $("iq-ok").checked, decisions: $("i-dec").value,
   };
 }
+function setAllConfirmed(on) {
+  document.querySelectorAll("#intent-form .is-ok, #iq-ok").forEach((c) => { c.checked = on; });
+}
 // 只是填寫提示；放不放行以伺服器端 rules.check_intent 為準
 function checkIntentForm() {
   if (!$("i-title")) return;
+  const boxes = [...document.querySelectorAll("#intent-form .is-ok, #iq-ok")], n = boxes.filter((c) => c.checked).length;
+  $("i-all-ok").checked = n === boxes.length;
+  $("i-all-ok").indeterminate = n > 0 && n < boxes.length;
   const f = collectIntent(), miss = [];
   SECTION_NAMES.forEach((n) => { if (!f.sections[n].confirmed) miss.push(`「${n}」未勾已確認`); });
   if (!f.questions_confirmed) miss.push("「待答問題」未勾已確認");

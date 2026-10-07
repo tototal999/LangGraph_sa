@@ -131,6 +131,7 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-num
 .isec-head { display: flex; align-items: center; gap: 10px; }
 .isec-head > label, .isec-head .lbl { font-size: 13px; font-weight: 500; color: var(--fg); }
 .isec-head .check label { font-size: 12.5px; color: var(--muted); }
+.isec-head input[type="checkbox"] { width: auto; margin: 0; }
 .is-text { font-family: var(--font-body); font-size: 13.5px; }
 .qlist { display: flex; flex-direction: column; gap: 8px; }
 .qrow { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px; align-items: start;
@@ -179,6 +180,10 @@ main.page { grid-template-columns: minmax(0, 1fr); max-width: 980px; padding-bot
 .outputs li:first-child { border-top: 0; padding-top: 0; }
 .outputs li.missing b, .outputs li.missing .path { color: var(--muted); }
 .outputs .path { font-size: 12px; overflow-wrap: anywhere; }
+/* 最終交付物（SA 文件）用淺綠底＋左側色條，和工作檔區分 */
+.outputs li.deliverable { background: var(--accent-soft); border-left: 4px solid var(--accent-ink); padding: 10px 12px; border-radius: 0 6px 6px 0; }
+.outputs li.deliverable + li.deliverable { border-top-color: transparent; margin-top: 4px; }
+.outputs li.deliverable b { color: var(--accent-ink); }
 
 /* 點流程步驟顯示的說明、下一步清單 */
 .flow li { cursor: pointer; }

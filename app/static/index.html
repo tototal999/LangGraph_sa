@@ -230,7 +230,7 @@ function outputsHtml(s) {
   const note = s.ended_without_discovery
     ? `<div class="note">skim 判定不跑 Discovery，所以只有來源快照與頁面索引；分析證據只有來源清單，不會產生問題單。判定理由見頁面索引開頭。</div>` : "";
   return `<section><h2>產出檔案</h2>${note}
-    <ul class="outputs">${s.outputs.map((o) => `<li class="${o.exists ? "" : "missing"}">
+    <ul class="outputs">${s.outputs.map((o) => `<li class="${o.exists ? "" : "missing"} ${/SA-report\.(html|md)$/.test(o.path) ? "deliverable" : ""}">
       <div class="status-head"><b>${esc(o.name)}</b><span class="pill ${o.exists ? "done" : ""}">${o.exists ? "已產生" : "未產生"}</span>${issueHtml(s, o)}${reportBtn(s, o)}</div>
       <div class="muted">${esc(o.purpose)}</div>
       <div class="mono path">${esc(o.path)}</div></li>`).join("")}</ul></section>`;
