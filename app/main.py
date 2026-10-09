@@ -21,7 +21,7 @@ from . import config, rules
 from . import intent as intent_md
 from .deps import real_deps, run_node
 from .graph import build_graph, run_validator
-from . import qdoc, report, round2
+from . import intent_check, qdoc, report, round2
 
 config.DATA_DIR.mkdir(exist_ok=True)
 PROJECTS_FILE = config.DATA_DIR / "projects.json"
@@ -29,7 +29,8 @@ STATIC = Path(__file__).parent / "static"
 
 _saver = SqliteSaver(sqlite3.connect(str(config.CHECKPOINT_DB), check_same_thread=False))
 # 每種 LLM 各一個 graph，共用同一個 checkpoint DB；專案用哪個記在 projects.json 的 llm（舊專案沒有就是 codex）
-graphs = {name: build_graph(real_deps(name), _saver) for name in config.LLM_LABELS}
+_deps = {name: real_deps(name) for name in config.LLM_LABELS}
+graphs = {name: build_graph(_deps[name], _saver) for name in config.LLM_LABELS}
 graph = graphs["codex"]  # 只讀狀態用，兩個 graph 結構相同
 app = FastAPI(title="SA Agent")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -44,6 +45,7 @@ async def no_cache(request, call_next):
 
 _lock = threading.Lock()
 _runs: dict[str, dict] = {}  # thread_id → {"running", "node", "error"}
+_checks: dict[str, dict] = {}  # thread_id → {"running", "error"}：比對 intent（背景）
 
 
 def _load_projects() -> list[dict]:
@@ -312,7 +314,7 @@ def get_answers(tid: str):
              "status": c.get("status")} for c in round2.load_conflicts(_evidence(v))]
     return {"project": v.get("project_name") or v.get("code"), "questions": qs, "conflicts": cons,
             "answers": round2.load_answers(attempt), "result": round2.load_result(attempt),
-            "v2_issued": qdoc.is_issued(v["run_dir"], 2)}
+            "v2_issued": qdoc.is_issued(v["run_dir"], 2), "intent_check": _check_status(tid, attempt)}
 
 
 class Answers(BaseModel):
@@ -326,6 +328,7 @@ def put_answers(tid: str, req: Answers):
         result = round2.run(Path(v["attempt_dir"]), Path(v["run_dir"]), v.get("project_name") or v["code"],
                             req.answers, lambda path: run_validator(SimpleNamespace(run_node=run_node), path))
         if result["ok"]:
+            intent_check.sync_decisions(Path(v["attempt_dir"], "SA-evidence.yaml"), _intent_path(tid))
             result["report"] = report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"],
                                             _intent_path(tid), result["validator"])
     if not result["ok"]:
@@ -349,10 +352,76 @@ def issue(tid: str, round_: int):
         raise HTTPException(400, "只有 v1、v2")
     with _lock:
         v = _finished_state(tid)
+        if round_ == 2 and (why := intent_check.v2_blocker(Path(v["attempt_dir"]))):
+            raise HTTPException(409, why)
         try:
             return {"paths": qdoc.issue(v["run_dir"], round_)}
         except ValueError as e:
             raise HTTPException(409, str(e))
+
+
+# ---------- 第二輪：答案比對 intent ----------
+def _check_status(tid: str, attempt: Path) -> dict:
+    return {**(intent_check.load(attempt) or {"candidates": []}),
+            "run": _checks.get(tid, {"running": False, "error": None}),
+            "v2_blocker": intent_check.v2_blocker(attempt)}
+
+
+@app.get("/api/projects/{tid}/intent-check")
+def get_intent_check(tid: str):
+    v = _finished_state(tid)
+    return _check_status(tid, Path(v["attempt_dir"]))
+
+
+@app.post("/api/projects/{tid}/intent-check")
+def start_intent_check(tid: str):
+    """背景跑 LLM 比對（要幾十秒到幾分鐘）；鎖只包讀輸入與寫結果，LLM 執行期間不擋其他專案。"""
+    intent = _intent_path(tid)
+    llm = _deps[next(p for p in _load_projects() if p["id"] == tid).get("llm", "codex")].llm
+    with _lock:
+        v = _finished_state(tid)
+        if _checks.get(tid, {}).get("running"):
+            raise HTTPException(409, "正在比對 intent")
+        attempt, run_dir, ws = Path(v["attempt_dir"]), Path(v["run_dir"]), Path(v["workspace"])
+        try:
+            ctx = intent_check.prepare(attempt, run_dir, intent)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        _checks[tid] = {"running": True, "error": None}
+
+    def work():
+        try:
+            out = llm.ask("intent_check", ctx["user"], intent_check.IntentCheckOut)
+            with _lock:
+                intent_check.save(attempt, run_dir, ws, intent, ctx, out)
+        except Exception as e:
+            _checks[tid]["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        finally:
+            _checks[tid]["running"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True}
+
+
+class Decisions(BaseModel):
+    decisions: dict[str, intent_check.Decision]
+
+
+@app.put("/api/projects/{tid}/intent-check")
+def decide_intent_check(tid: str, req: Decisions):
+    """逐筆決定候選；確認的寫成 CON，重跑 validator、重產 SA 文件。"""
+    with _lock:
+        v = _finished_state(tid)
+        if qdoc.is_issued(v["run_dir"], 2):
+            raise HTTPException(409, "v2 問題單已發出，第二輪已結束")
+        r = intent_check.decide(Path(v["attempt_dir"]), req.decisions)
+        if not r["ok"]:
+            raise HTTPException(400, "；".join(r["errors"]))
+        validator = run_validator(SimpleNamespace(run_node=run_node), str(Path(v["attempt_dir"], "SA-evidence.yaml")))
+        r["report"] = report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"], _intent_path(tid), validator)
+        r["validator"] = validator
+    return r
 
 
 @app.get("/answers")

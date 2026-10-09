@@ -293,6 +293,99 @@ def test_full_flow(ws):
         assert (attempt / "SA-evidence.yaml").read_text(encoding="utf-8") == before
 
 
+def test_intent_check(ws):
+    """第二輪答案比對 intent：候選經人確認才變 CON；不算衝突要理由；釐清後回寫 intent 決議紀錄；未比對擋 v2。"""
+    from app import intent as im, intent_check as ic, qdoc, round2
+    from app.graph import run_validator
+    from app.schemas import IntentCandidate, IntentCheckOut
+    graph, cfg = start(ws, FakeLLM())
+    for resume in (GATE_OK, {"proceed": True}, {"approve": True}):
+        graph.invoke(Command(resume=resume), cfg)
+    st = graph.get_state(cfg).values
+    run_dir, attempt, intent = Path(st["run_dir"]), Path(st["attempt_dir"]), ws / "intent" / "QA01.md"
+    validate = lambda p: run_validator(Deps(llm=None, run_sql=None, run_node=run_node, render_png=None), p)
+    ev_path = attempt / "SA-evidence.yaml"
+    load_ev = lambda: yaml.safe_load(ev_path.read_text(encoding="utf-8"))
+    A = round2.Answer
+    q1, q2 = [q["id"] for q in st["questions"]]
+    answers = {q1: A(action="answered", answer="人工抄寫維持不變"), q2: A(action="answered", answer="不擋")}
+    round2.run(attempt, run_dir, "QA 測試", answers, validate)
+
+    # 存了答案還沒比對 → 不能發 v2
+    assert "比對" in ic.v2_blocker(attempt)
+
+    class CheckLLM:
+        def __init__(self):
+            self.users = []
+
+        def ask(self, step, user, schema):
+            self.users.append((step, user))
+            return IntentCheckOut(items=[
+                IntentCandidate(intent_section="期望結果", intent_quote="自動回寫", answer_id=q1,
+                                description="intent 要自動回寫，答案說維持人工抄寫", category="integration_mode"),
+                IntentCandidate(intent_section="問題", intent_quote="檢驗結果要人工抄", answer_id=q2,
+                                description="措辭不同但不矛盾", category="ui"),
+                IntentCandidate(intent_section="問題", intent_quote="x", answer_id="Q-999", description="不存在的題", category="ui"),
+                IntentCandidate(intent_section="不存在的段", intent_quote="x", answer_id=q1, description="x", category="ui"),
+            ])
+
+    llm = CheckLLM()
+    res = ic.run(attempt, run_dir, ws, intent, llm)
+    # 無效 answer_id、無效段落丟掉；送給 LLM 的內容含 intent 原文與答案
+    assert [c["id"] for c in res["candidates"]] == ["IC-001", "IC-002"]
+    step, user = llm.users[0]
+    assert step == "intent_check" and "自動回寫" in user and "人工抄寫維持不變" in user
+    # intent 快照放在本 run 的 source/，以 SRC-INTENT 宣告
+    src = next(s for s in load_ev()["sources"] if s["id"] == "SRC-INTENT")
+    assert "run-1/source/" in src["snapshot"] and (ws / src["snapshot"]).read_text(encoding="utf-8") == intent.read_text(encoding="utf-8")
+    assert validate(str(ev_path))["code"] != 1
+    # 候選還沒決定 → 仍擋 v2
+    assert "未決定" in ic.v2_blocker(attempt)
+
+    # 不算衝突要寫理由；有錯時什麼都不寫
+    before = ev_path.read_text(encoding="utf-8")
+    D = ic.Decision
+    r = ic.decide(attempt, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason=" ")})
+    assert r["ok"] is False and "IC-002" in r["errors"][0] and ev_path.read_text(encoding="utf-8") == before
+
+    r = ic.decide(attempt, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason="只是措辭")})
+    assert r["ok"] is True and r["added"] == ["CON-002"]
+    con = next(c for c in load_ev()["conflicts"] if c["id"] == "CON-002")
+    assert con["status"] == "open" and con["category"] == "integration_mode"
+    assert con["must_resolve_before"] == rules.MUST_RESOLVE_BEFORE["integration_mode"]
+    assert con["source_refs"] == ["SRC-INTENT#期望結果", f"SRC-ANS#{q1}"]
+    assert "自動回寫" in con["description"] and "人工抄寫維持不變" in con["description"]
+    assert load_ev()["provenance"]["material_change_count"] == 0  # 新增 CON 不加計數
+    assert validate(str(ev_path))["code"] == 2  # 新 CON 擋 GATE
+    assert ic.v2_blocker(attempt) is None
+    # 已決定的不能再改
+    assert ic.decide(attempt, {"IC-002": D(decision="confirmed")})["ok"] is False
+
+    # 再比對一次：同段落＋同答案的候選不重複出現
+    res2 = ic.run(attempt, run_dir, ws, intent, CheckLLM())
+    assert [c["id"] for c in res2["candidates"]] == ["IC-001", "IC-002"]
+
+    # 新 CON 在回填頁釐清 → 回寫 intent 決議紀錄；改回待問 → 那一行移除
+    assert "CON-002" in [c["id"] for c in round2.load_conflicts(load_ev())]
+    answers2 = {**answers, "CON-002": A(action="answered", answer="以答案為準，維持人工抄寫")}
+    round2.run(attempt, run_dir, "QA 測試", answers2, validate)
+    ic.sync_decisions(ev_path, intent)
+    dec = im.parse(intent.read_text(encoding="utf-8")).decisions
+    assert "CON-002 裁決（intent 比對）：以答案為準，維持人工抄寫" in dec
+    ic.sync_decisions(ev_path, intent)  # 重跑不會多一行
+    assert im.parse(intent.read_text(encoding="utf-8")).decisions.count("CON-002") == 1
+    # 答案改過 → 要重新比對才能發 v2
+    assert "比對" in ic.v2_blocker(attempt)
+    round2.run(attempt, run_dir, "QA 測試", answers, validate)
+    ic.sync_decisions(ev_path, intent)
+    assert "CON-002" not in im.parse(intent.read_text(encoding="utf-8")).decisions
+
+    # v2 已發出 → 不能再比對（現況查證題維持 open，一定有 v2）
+    qdoc.issue(run_dir, 2)
+    with pytest.raises(ValueError):
+        ic.run(attempt, run_dir, ws, intent, CheckLLM())
+
+
 def test_round2_edge_cases(tmp_path):
     from app import round2
     A = round2.Answer

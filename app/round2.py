@@ -40,8 +40,10 @@ def load_answers(attempt_dir: Path) -> dict[str, dict]:
 
 
 def load_conflicts(evidence: dict) -> list[dict]:
-    """回填頁處理的衝突：must_resolve_before 非空（會擋 GATE）的；已釐清的也列，才能改回待問。"""
-    return [c for c in evidence.get("conflicts", []) if c.get("must_resolve_before")]
+    """回填頁處理的衝突：must_resolve_before 非空（會擋 GATE）的；已釐清的也列，才能改回待問。
+    intent 比對產生的衝突即使不擋 GATE 也列，否則沒有地方釐清。"""
+    return [c for c in evidence.get("conflicts", [])
+            if c.get("must_resolve_before") or any(r.startswith("SRC-INTENT#") for r in c.get("source_refs") or [])]
 
 
 def validate_answers(questions: list[dict], conflicts: list[dict], answers: dict[str, Answer]) -> list[str]:

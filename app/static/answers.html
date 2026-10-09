@@ -42,7 +42,9 @@ const current = new URLSearchParams(location.search).get("id");
 const ACTIONS = [["answered", "已回答"], ["deferred", "延後"], ["pending", "仍待問"]];
 const PLACEHOLDER = { answered: "需求方的回答（可點上面的選項帶入）", deferred: "延後原因或延到哪個階段", pending: "" };
 const CON_PLACEHOLDER = "以哪一邊為準、理由與誰確認的";
-let QUESTIONS = [], CONFLICTS = [], SAVED = {}, dirty = false;
+let QUESTIONS = [], CONFLICTS = [], SAVED = {}, dirty = false, V2_ISSUED = false, polling = null;
+const CATEGORIES = ["data_ownership", "transaction_boundary", "multi_org", "integration_mode", "idempotency",
+  "compensation", "data_migration", "security", "audit", "ui"];
 
 async function load() {
   try {
@@ -50,14 +52,15 @@ async function load() {
     QUESTIONS = r.questions;
     CONFLICTS = r.conflicts || [];
     SAVED = r.answers || {};
+    V2_ISSUED = r.v2_issued;
     $("p-name").textContent = r.project;
     document.title = `回填答案 · ${r.project}`;
     const order = { P0: 0, P1: 1, P2: 2 };
     const sorted = [...QUESTIONS].sort((a, b) => (order[a.priority] ?? 9) - (order[b.priority] ?? 9));
     const cons = CONFLICTS.length ? `<section><h2>衝突 <span class="count">${CONFLICTS.length}</span></h2>
-      <div class="muted">來源彼此矛盾、會擋出關的項目。</div></section>` + CONFLICTS.map((c) => conHtml(c, r.answers[c.id])).join("") : "";
+      <div class="muted">來源彼此矛盾（含 intent 與回覆不一致）、要在這裡釐清的項目。</div></section>` + CONFLICTS.map((c) => conHtml(c, r.answers[c.id])).join("") : "";
     const lock = r.v2_issued ? `<section><div class="alert">v2 問題單已標記為已發出，第二輪已結束，這頁只能檢視、不能再存檔。</div></section>` : "";
-    $("qs").innerHTML = lock + (r.result ? resultHtml(r.result) : "") + cons
+    $("qs").innerHTML = lock + (r.result ? resultHtml(r.result) + icheckHtml(r.intent_check) : "") + cons
       + (CONFLICTS.length ? `<section><h2>題目 <span class="count">${QUESTIONS.length}</span></h2></section>` : "")
       + sorted.map((q) => cardHtml(q, r.answers[q.id])).join("");
     if (r.v2_issued) {
@@ -65,6 +68,7 @@ async function load() {
       $("save-btn").disabled = true;
     }
     refreshAll();
+    if (r.intent_check?.run?.running) pollCheck();
   } catch (e) { $("qs").innerHTML = `<section><div class="alert">${esc(e.message)}</div></section>`; }
 }
 
@@ -190,6 +194,81 @@ function resultHtml(r) {
     <details><summary>validator 輸出</summary><pre>${esc(v.output)}</pre></details></section>`;
 }
 
+// ---------- 比對 intent ----------
+function icheckHtml(s) {
+  const run = s.run || {}, cands = s.candidates || [], open = cands.filter((c) => !c.decision);
+  const state = run.running ? `<span class="pill run">比對中，LLM 約需幾十秒到幾分鐘</span>`
+    : run.error ? `<div class="alert">上次比對失敗：${esc(run.error)}</div>`
+    : s.checked_at ? `<span class="muted">上次比對：${esc(s.checked_at.replace("T", " "))}</span>` : `<span class="muted">還沒比對</span>`;
+  return `<section id="icheck"><div class="status-head"><h2>比對 intent <span class="count">${cands.length}</span></h2>
+      <button class="secondary small push" onclick="startCheck()" ${run.running || V2_ISSUED ? "disabled" : ""}>比對 intent</button></div>
+    <div class="note">把已回答、延後、已釐清的回覆拿去和 intent（需求提出者的原始說法）比對，列出前後不一致的候選。
+      每筆選「確認是衝突」或「不算衝突」（要寫理由）。確認的會加進上方衝突區，在本頁釐清；釐清結果會回寫 intent 的決議紀錄。</div>
+    <div>${state}</div>
+    ${s.v2_blocker ? `<div class="note warn">v2 還不能發出：${esc(s.v2_blocker)}</div>` : ""}
+    ${cands.map(icardHtml).join("")}
+    ${open.length ? `<div class="actions"><button onclick="decideCheck()" ${V2_ISSUED ? "disabled" : ""}>送出 ${open.length} 筆決定</button></div>` : ""}
+  </section>`;
+}
+
+function icardHtml(c) {
+  const head = `<div class="status-head"><span class="mono muted">${esc(c.id)}</span><span class="pill">${esc(c.intent_section)}</span>
+    <span class="mono muted push">${esc(c.answer_id)}</span></div>
+    <div class="muted">intent：「${esc(c.intent_quote)}」</div>
+    <div class="muted">${esc(c.answer_id)} 的回覆：「${esc(c.answer)}」</div>
+    <div class="qtitle">${esc(c.description)}</div>`;
+  if (c.decision === "confirmed") return `<div class="iccard done">${head}<div class="note">已確認是衝突 → ${esc(c.con_id)}（${esc(c.category)}）</div></div>`;
+  if (c.decision === "dismissed") return `<div class="iccard done">${head}<div class="muted">不算衝突：${esc(c.reason)}</div></div>`;
+  return `<div class="iccard" data-id="${esc(c.id)}">${head}
+    <div class="actions seg">
+      <label class="segopt"><input type="radio" name="ic-${esc(c.id)}" value="confirmed">確認是衝突</label>
+      <label class="segopt"><input type="radio" name="ic-${esc(c.id)}" value="dismissed">不算衝突</label>
+      <select class="ic-cat" aria-label="category">${CATEGORIES.map((k) => `<option ${k === c.category ? "selected" : ""}>${k}</option>`).join("")}</select>
+    </div>
+    <textarea class="ic-reason" rows="2" placeholder="不算衝突的理由" aria-label="不算衝突的理由"></textarea>
+  </div>`;
+}
+
+function renderCheck(s) {
+  const box = $("icheck");
+  if (box) box.outerHTML = icheckHtml(s);
+  else $("result")?.insertAdjacentHTML("afterend", icheckHtml(s));
+}
+
+function pollCheck() {
+  clearInterval(polling);
+  polling = setInterval(async () => {
+    try {
+      const s = await api(`/api/projects/${current}/intent-check`);
+      if (!s.run.running) { clearInterval(polling); renderCheck(s); }
+    } catch (e) { clearInterval(polling); alert(e.message); }
+  }, 3000);
+}
+
+async function startCheck() {
+  if (dirty) return alert("答案還沒存檔；比對用的是已存檔的答案，請先存檔並重新驗證");
+  try {
+    await api(`/api/projects/${current}/intent-check`, { method: "POST" });
+    renderCheck(await api(`/api/projects/${current}/intent-check`));
+    pollCheck();
+  } catch (e) { alert(e.message); }
+}
+
+async function decideCheck() {
+  if (dirty) return alert("答案還沒存檔；送出決定後頁面會重新載入，請先存檔並重新驗證");
+  const decisions = {};
+  document.querySelectorAll(".iccard[data-id]").forEach((el) => {
+    const d = el.querySelector("input[type=radio]:checked")?.value;
+    if (d) decisions[el.dataset.id] = { decision: d, reason: el.querySelector(".ic-reason").value, category: el.querySelector(".ic-cat").value };
+  });
+  if (!Object.keys(decisions).length) return alert("還沒有選任何一筆");
+  try {
+    const r = await api(`/api/projects/${current}/intent-check`, { method: "PUT", body: JSON.stringify({ decisions }) });
+    if (r.added.length) alert(`已新增衝突 ${r.added.join("、")}，請在衝突區釐清`);
+    await load();
+  } catch (e) { alert(e.message); }
+}
+
 async function save() {
   const list = changes(), n = list.filter((c) => c.overturn).length;
   if (list.length && !confirm(`這次存檔會改 ${list.length} 項：\n` + list.map((c) => "・" + c.text).join("\n")
@@ -203,6 +282,7 @@ async function save() {
     $("saved").textContent = "已儲存並驗證 " + new Date().toLocaleTimeString();
     const box = $("result");
     if (box) box.outerHTML = resultHtml(r); else $("qs").insertAdjacentHTML("afterbegin", resultHtml(r));
+    renderCheck(await api(`/api/projects/${current}/intent-check`));  // 答案改了，v2 要重新比對
     $("result").scrollIntoView({ behavior: "smooth" });
   } catch (e) { alert(e.message); }
 }

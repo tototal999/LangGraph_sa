@@ -34,22 +34,25 @@
     .brand-mark { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--surface); }
     .crumb-sep { flex: none; color: var(--muted); opacity: .6; font-size: 16px; }
     .topbar .brand ~ .doc-title { color: var(--muted); font-weight: 500; }
-    .theme-seg { flex: none; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-    .theme-seg button { height: 26px; padding: 0 12px; border: none; border-radius: 6px; background: transparent; color: var(--muted);
-      font: 500 12px/1 var(--f-body); cursor: pointer; }
-    .theme-seg button:hover { color: var(--fg); }
-    .theme-seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.12); }
+    .theme-toggle { flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--surface); color: var(--muted); font: 500 12px/1 var(--f-body); cursor: pointer; }
+    .theme-toggle:hover { color: var(--fg); border-color: var(--muted); }
     .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 32px; max-width: 1560px; margin: 0 auto; padding: 32px 24px 80px; }
     nav { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 96px); overflow: auto; padding: 2px 4px 2px 0; }
     nav strong { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px;
       font-size: 12px; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
     nav ol { margin: 0; padding: 0; list-style: none; }
     nav > ol { border-left: 1px solid var(--line); }
-    nav ol ol { margin: 0 0 4px; }
+    nav ol ol { margin: 0 0 4px 14px; padding-left: 6px; border-left: 1px solid var(--line); }
     nav li { margin: 0; line-height: 1.45; }
+    nav .toc-item-row { display: flex; align-items: flex-start; gap: 2px; min-width: 0; }
+    nav .toc-node-toggle { flex: none; width: 22px; height: 22px; margin: 5px 0 0 2px; padding: 0; border: 1px solid var(--line);
+      border-radius: 5px; background: var(--surface); color: var(--muted); font: 600 14px/1 var(--f-body); cursor: pointer; }
+    nav .toc-node-toggle:hover { color: var(--accent); border-color: var(--accent); }
     nav a { display: block; margin-left: -1px; padding: 6px 0 6px 14px; border-left: 2px solid transparent; color: var(--fg);
       text-decoration: none; font-size: 14px; }
-    nav ol ol a { padding: 4px 0 4px 26px; font-size: 13px; color: var(--muted); }
+    nav .toc-item-row > a { flex: 1; min-width: 0; margin-left: 0; padding: 6px 6px 6px 8px; }
+    nav ol ol .toc-item-row > a { padding: 4px 6px 4px 8px; font-size: 13px; color: var(--muted); }
     nav a:hover { color: var(--accent); }
     nav a.active { border-left-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--accent-soft); border-radius: 0 6px 6px 0; }
     [hidden] { display: none !important; }
@@ -131,10 +134,10 @@
   </style>
 </head>
 <body>
-  <header class="topbar"><button type="button" class="toc-btn toc-show" id="tocShow" aria-controls="layout" aria-expanded="false" title="展開目錄" hidden>☰ 目錄</button><span class="doc-title">SA Agent — 流程文件</span><div class="theme-seg" id="themeSeg" role="group" aria-label="配色"><button type="button" data-set="light" aria-pressed="false">淺色</button><button type="button" data-set="dark" aria-pressed="false">深色</button></div></header>
+  <header class="topbar"><button type="button" class="toc-btn toc-show" id="tocShow" aria-controls="layout" aria-expanded="false" title="展開目錄" hidden>☰ 目錄</button><span class="doc-title">SA Agent — 流程文件</span><button type="button" class="theme-toggle" id="themeToggle" aria-label="切換為深色模式" title="切換為深色模式">深色</button></header>
   <div class="layout" id="layout">
-    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a><ol><li><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></li><li><a href="#to-besa-agent">To-Be：SA Agent</a></li></ol></li><li><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></li><li><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></li><li><a href="#user-flow">User Flow</a></li><li><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></li><li><a href="#round2apply回填一題">round2.apply：回填一題</a></li><li><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></li></ol></nav>
-    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 10 分鐘</span><span>7 章</span><span>更新 2026-10-03</span></p>
+    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><div class="toc-item-row"><button type="button" class="toc-node-toggle" aria-controls="md2html-toc-children-0" aria-expanded="true" aria-label="收合「業務流程 As-Is / To-Be」子目錄" title="收合子目錄">−</button><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a></div><ol id="md2html-toc-children-0"><li><div class="toc-item-row"><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></div></li><li><div class="toc-item-row"><a href="#to-besa-agent">To-Be：SA Agent</a></div></li></ol></li><li><div class="toc-item-row"><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序比對-intent">跨模組時序：比對 intent</a></div></li><li><div class="toc-item-row"><a href="#user-flow">User Flow</a></div></li><li><div class="toc-item-row"><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一題">round2.apply：回填一題</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></div></li></ol></nav>
+    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 13 分鐘</span><span>8 章</span><span>更新 2026-10-09</span></p>
 <p>SA Agent 是本機網頁工具，照 <code>system-analysis</code> skill 的 Discovery 流程分析需求文件，產出分析證據、問題單與 SA 文件。
 服務啟動：執行 <code>sa_start.bat</code>，瀏覽器開 <code>http://127.0.0.1:8770</code>。規格見 <code>docs/spec.md</code>，操作說明見 <code>README.md</code>。</p>
 <p>本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 <code>index.html</code>，和程式碼同一次 commit。</p>
@@ -223,11 +226,40 @@
     R-&gt;&gt;V: 重跑 validator
     R-&gt;&gt;D: 仍未解的題目產 v2；全部解完則刪掉未發出的舊 v2
     R-&gt;&gt;F: 寫 SA-round2.yaml
+    M-&gt;&gt;F: intent 比對產生的衝突：已釐清的回寫 intent 決議紀錄，改回待問的移除
     M-&gt;&gt;D: 重產 SA 文件
     M--&gt;&gt;B: validator 結果與 v2 路徑
   end
 </code></pre>
-<p>第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。</p>
+<p>第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。存檔前，回填頁會列出這次的改動；已回答或延後改回仍待問的項目會標「會記為推翻答案」，確認後才送出。</p>
+<h2 id="跨模組時序比對-intent">跨模組時序：比對 intent<a class="hash" href="#跨模組時序比對-intent" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：第二輪答案怎麼和 intent 比對、LLM 的結果什麼時候才會進 evidence、什麼情況不能發 v2。</p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant B as 回填答案頁
+  participant M as main.py
+  participant C as intent_check.py
+  participant L as LLM（專案設定的 codex 或 claude）
+  participant F as run 目錄檔案
+
+  B-&gt;&gt;M: POST /api/projects/{id}/intent-check
+  Note over M: 取 _lock 組輸入；v2 已發出、沒有可比對的回覆 → 409
+  M--&gt;&gt;B: 立即回應，比對在背景執行
+  M-&gt;&gt;L: intent 全文＋已回答／延後／已釐清的回覆＋已判定過的候選
+  L--&gt;&gt;M: 候選（段落、intent 原文、回覆 id、不一致說明、category）
+  M-&gt;&gt;C: save()（取 _lock）
+  C-&gt;&gt;F: 丟掉無效段落與回覆 id、同段落＋同回覆不重複，寫 SA-intent-check.yaml
+  C-&gt;&gt;F: intent 複製到 run-N/source/intent/，evidence 宣告 SRC-INTENT
+  B-&gt;&gt;M: 每 3 秒 GET intent-check，直到比對結束
+  B-&gt;&gt;M: PUT intent-check（逐筆：確認是衝突／不算衝突＋理由）
+  alt 不算衝突沒寫理由、候選已決定過
+    M--&gt;&gt;B: 400，不寫任何檔
+  else 通過
+    C-&gt;&gt;F: 確認的寫成 CON，must_resolve_before 由 category 查表
+    M-&gt;&gt;F: 重跑 validator、重產 SA 文件
+    M--&gt;&gt;B: 新增的 CON，頁面重新載入，在衝突區釐清
+  end
+</code></pre>
+<p>LLM 只產候選，候選要人逐筆確認才寫進 evidence，GATE 擋不擋仍由人決定。新增 CON 不加 <code>material_change_count</code>，evidence-schema 只把新增 UNK 和推翻既有 resolution 算進去。發 v2 前，SA-intent-check.yaml 記錄的答案 hash 必須等於目前的 SA-answers.yaml，而且候選都已決定，否則「標記已發出 v2」回 409。</p>
 <h2 id="user-flow">User Flow<a class="hash" href="#user-flow" aria-label="本段連結">#</a></h2>
 <p>這張圖回答：SA 在網頁上每個要做選擇的地方，選了之後會走到哪裡。</p>
 <pre><code class="language-mermaid">flowchart TD
@@ -236,7 +268,7 @@
   U1 --&gt;|否| P[在左側選專案]
   N --&gt; G[入口 Gate]
   G --&gt; U2{intent 要改?}
-  U2 --&gt;|是| I[intent 維護頁存檔] --&gt; G
+  U2 --&gt;|是| I[intent 維護頁逐段勾已確認後存檔；用「全部已確認」帶入的段落會標記，SA 文件摘要列出] --&gt; G
   U2 --&gt;|否| G2[填確認人與 DB 環境，送出]
   G2 --&gt; U3{skim 後要分析?}
   U3 --&gt;|否| X1([結束；之後可從 Checkpoint 表重跑])
@@ -246,10 +278,13 @@
   U5 --&gt;|是| I1[標記已發出 v1]
   U5 --&gt;|否| A
   I1 --&gt; A[回填答案頁填答，存檔並重新驗證]
-  A --&gt; U6{還有答案要補?}
+  A --&gt; C1[按「比對 intent」，逐筆決定候選]
+  C1 --&gt; U8{有確認是衝突的?}
+  U8 --&gt;|是| A
+  U8 --&gt;|否| U6{還有答案要補?}
   U6 --&gt;|是| A
   U6 --&gt;|否| U7{v2 要發出?}
-  U7 --&gt;|是| I2[標記已發出 v2；回填頁改唯讀] --&gt; R
+  U7 --&gt;|是，且已對目前答案比對、候選都已決定| I2[標記已發出 v2；回填頁改唯讀] --&gt; R
   U7 --&gt;|否| R[閱讀 SA 文件，交棒下游]
   P --&gt; G
 </code></pre>
@@ -348,7 +383,7 @@ document.querySelectorAll("pre > code.language-mermaid").forEach(c => {
 mermaid.initialize({ startOnLoad: true });
 </script>
 
-<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-03 10:03</footer></main>
+<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-09 21:54</footer></main>
   </div>
 <script>
 (function () {
@@ -373,7 +408,27 @@ mermaid.initialize({ startOnLoad: true });
     show.addEventListener("click", function () { apply(false); hide.focus(); });
   }
 
-  // 目前段落：捲過的最後一個 h2/h3 對應的目錄項目加 .active
+  // 每個有子節點的目錄項目都可獨立展開／收合；無 JavaScript 時子目錄仍完整可見。
+  document.querySelectorAll('nav[aria-label="文件目錄"] .toc-node-toggle').forEach(function (button) {
+    var list = document.getElementById(button.getAttribute("aria-controls"));
+    var link = button.parentElement && button.parentElement.querySelector("a");
+    var label = link ? link.textContent.trim() : "章節";
+    function setExpanded(expanded) {
+      if (list) list.hidden = !expanded;
+      button.setAttribute("aria-expanded", expanded ? "true" : "false");
+      button.setAttribute("aria-label", (expanded ? "收合「" : "展開「") + label + "」子目錄");
+      button.title = expanded ? "收合子目錄" : "展開子目錄";
+      button.textContent = expanded ? "−" : "+";
+    }
+    setExpanded(true);
+    button.addEventListener("click", function () {
+      setExpanded(button.getAttribute("aria-expanded") !== "true");
+    });
+  });
+
+  // 目前段落：捲過的最後一個目錄標題加 .active，並展開其所有祖先節點
+  var nav = document.querySelector('nav[aria-label="文件目錄"]');
+  var rootList = nav && nav.querySelector(":scope > ol");
   var links = Array.prototype.slice.call(document.querySelectorAll('nav[aria-label="文件目錄"] a[href^="#"]'));
   var heads = links.map(function (a) {
     var id = a.getAttribute("href").slice(1);
@@ -390,6 +445,16 @@ mermaid.initialize({ startOnLoad: true });
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "location"); else a.removeAttribute("aria-current");
     });
+    var item = links[cur] && links[cur].closest("li");
+    while (item && nav.contains(item)) {
+      var parentList = item.parentElement;
+      if (parentList && parentList.tagName === "OL" && parentList !== rootList) {
+        var parentItem = parentList.parentElement;
+        var toggle = parentItem && parentItem.querySelector(":scope > .toc-item-row > .toc-node-toggle");
+        if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+      }
+      item = parentList && parentList.closest("li");
+    }
     if (pos) {   // 目前所在的 h2 是第幾節
       var top = links[cur] && links[cur].closest("nav > ol > li");
       var idx = tops.indexOf(top);
@@ -433,17 +498,18 @@ mermaid.initialize({ startOnLoad: true });
 <script>
 (function () {
   // 深淺色：預設跟系統；按鈕切換後記在 localStorage（md2html-theme）
-  var seg = document.getElementById("themeSeg"), root = document.documentElement;
-  if (!seg) return;
-  var btns = seg.querySelectorAll("button[data-set]");
+  var toggle = document.getElementById("themeToggle"), root = document.documentElement;
+  if (!toggle) return;
   var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function isDark() { var t = root.getAttribute("data-theme"); return t ? t === "dark" : !!(mq && mq.matches); }
   function paint() {
-    var cur = isDark() ? "dark" : "light";
-    for (var i = 0; i < btns.length; i++) btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-set") === cur ? "true" : "false");
+    var label = isDark() ? "淺色" : "深色";
+    toggle.textContent = label;
+    toggle.setAttribute("aria-label", "切換為" + label + "模式");
+    toggle.title = "切換為" + label + "模式";
   }
-  for (var i = 0; i < btns.length; i++) btns[i].addEventListener("click", function () {
-    var next = this.getAttribute("data-set");
+  toggle.addEventListener("click", function () {
+    var next = isDark() ? "light" : "dark";
     root.setAttribute("data-theme", next);
     try { localStorage.setItem("md2html-theme", next); } catch (e) {}
     paint();

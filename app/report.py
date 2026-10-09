@@ -25,6 +25,8 @@ def _questions(attempt_dir: Path) -> list[dict]:
 def _ref(r: str) -> str:
     """SRC-DOC#檔名#p-001 → 檔名 p-001；其餘原樣。"""
     parts = r.split("#")
+    if parts[0] == "SRC-INTENT" and len(parts) > 1:
+        return f"intent「{parts[1]}」"
     return " ".join(parts[1:]) if parts[0] in ("SRC-DOC", "SRC-PPT") and len(parts) > 1 else r
 
 

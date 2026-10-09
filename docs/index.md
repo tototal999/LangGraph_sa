@@ -107,12 +107,46 @@ sequenceDiagram
     R->>V: 重跑 validator
     R->>D: 仍未解的題目產 v2；全部解完則刪掉未發出的舊 v2
     R->>F: 寫 SA-round2.yaml
+    M->>F: intent 比對產生的衝突：已釐清的回寫 intent 決議紀錄，改回待問的移除
     M->>D: 重產 SA 文件
     M-->>B: validator 結果與 v2 路徑
   end
 ```
 
-第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。
+第二輪直接改檔，不進 LangGraph：回填是對既有 evidence 的確定性更新，不需要 LLM，也不需要 interrupt。存檔前，回填頁會列出這次的改動；已回答或延後改回仍待問的項目會標「會記為推翻答案」，確認後才送出。
+
+## 跨模組時序：比對 intent
+
+這張圖回答：第二輪答案怎麼和 intent 比對、LLM 的結果什麼時候才會進 evidence、什麼情況不能發 v2。
+
+```mermaid
+sequenceDiagram
+  participant B as 回填答案頁
+  participant M as main.py
+  participant C as intent_check.py
+  participant L as LLM（專案設定的 codex 或 claude）
+  participant F as run 目錄檔案
+
+  B->>M: POST /api/projects/{id}/intent-check
+  Note over M: 取 _lock 組輸入；v2 已發出、沒有可比對的回覆 → 409
+  M-->>B: 立即回應，比對在背景執行
+  M->>L: intent 全文＋已回答／延後／已釐清的回覆＋已判定過的候選
+  L-->>M: 候選（段落、intent 原文、回覆 id、不一致說明、category）
+  M->>C: save()（取 _lock）
+  C->>F: 丟掉無效段落與回覆 id、同段落＋同回覆不重複，寫 SA-intent-check.yaml
+  C->>F: intent 複製到 run-N/source/intent/，evidence 宣告 SRC-INTENT
+  B->>M: 每 3 秒 GET intent-check，直到比對結束
+  B->>M: PUT intent-check（逐筆：確認是衝突／不算衝突＋理由）
+  alt 不算衝突沒寫理由、候選已決定過
+    M-->>B: 400，不寫任何檔
+  else 通過
+    C->>F: 確認的寫成 CON，must_resolve_before 由 category 查表
+    M->>F: 重跑 validator、重產 SA 文件
+    M-->>B: 新增的 CON，頁面重新載入，在衝突區釐清
+  end
+```
+
+LLM 只產候選，候選要人逐筆確認才寫進 evidence，GATE 擋不擋仍由人決定。新增 CON 不加 `material_change_count`，evidence-schema 只把新增 UNK 和推翻既有 resolution 算進去。發 v2 前，SA-intent-check.yaml 記錄的答案 hash 必須等於目前的 SA-answers.yaml，而且候選都已決定，否則「標記已發出 v2」回 409。
 
 ## User Flow
 
@@ -125,7 +159,7 @@ flowchart TD
   U1 -->|否| P[在左側選專案]
   N --> G[入口 Gate]
   G --> U2{intent 要改?}
-  U2 -->|是| I[intent 維護頁存檔] --> G
+  U2 -->|是| I[intent 維護頁逐段勾已確認後存檔；用「全部已確認」帶入的段落會標記，SA 文件摘要列出] --> G
   U2 -->|否| G2[填確認人與 DB 環境，送出]
   G2 --> U3{skim 後要分析?}
   U3 -->|否| X1([結束；之後可從 Checkpoint 表重跑])
@@ -135,10 +169,13 @@ flowchart TD
   U5 -->|是| I1[標記已發出 v1]
   U5 -->|否| A
   I1 --> A[回填答案頁填答，存檔並重新驗證]
-  A --> U6{還有答案要補?}
+  A --> C1[按「比對 intent」，逐筆決定候選]
+  C1 --> U8{有確認是衝突的?}
+  U8 -->|是| A
+  U8 -->|否| U6{還有答案要補?}
   U6 -->|是| A
   U6 -->|否| U7{v2 要發出?}
-  U7 -->|是| I2[標記已發出 v2；回填頁改唯讀] --> R
+  U7 -->|是，且已對目前答案比對、候選都已決定| I2[標記已發出 v2；回填頁改唯讀] --> R
   U7 -->|否| R[閱讀 SA 文件，交棒下游]
   P --> G
 ```

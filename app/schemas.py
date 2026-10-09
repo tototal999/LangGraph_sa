@@ -131,3 +131,16 @@ class IntentDraftOut(BaseModel):
     expected: list[Quote]
     constraints: list[Quote]
     questions: list[DraftQuestion]
+
+
+# ---------- 第二輪：答案比對 intent ----------
+class IntentCandidate(BaseModel):
+    intent_section: str
+    intent_quote: str
+    answer_id: str
+    description: str
+    category: Category
+
+
+class IntentCheckOut(BaseModel):
+    items: list[IntentCandidate]

@@ -212,5 +212,10 @@ button.opt:hover { background: var(--accent-soft); filter: none; }
 .segopt { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border: 1px solid var(--input-border);
   border-radius: 999px; cursor: pointer; font-size: 13px; color: var(--fg); }
 .segopt input { width: auto; margin: 0; }
+.iccard { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin-top: 8px;
+  border: 1px solid var(--line); border-radius: 6px; }
+.iccard.done { background: var(--sunken); }
+.iccard select { width: auto; }
+.note.warn { background: var(--warn-soft); color: var(--warn); }
 .segopt:has(input:checked) { background: var(--accent); border-color: var(--accent-ink); color: var(--accent-fg); font-weight: 500; }
 .segopt.disabled { opacity: .45; cursor: not-allowed; }
