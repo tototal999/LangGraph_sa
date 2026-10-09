@@ -136,11 +136,123 @@
 <body>
   <header class="topbar"><button type="button" class="toc-btn toc-show" id="tocShow" aria-controls="layout" aria-expanded="false" title="展開目錄" hidden>☰ 目錄</button><span class="doc-title">SA Agent — 流程文件</span><button type="button" class="theme-toggle" id="themeToggle" aria-label="切換為深色模式" title="切換為深色模式">深色</button></header>
   <div class="layout" id="layout">
-    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><div class="toc-item-row"><button type="button" class="toc-node-toggle" aria-controls="md2html-toc-children-0" aria-expanded="true" aria-label="收合「業務流程 As-Is / To-Be」子目錄" title="收合子目錄">−</button><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a></div><ol id="md2html-toc-children-0"><li><div class="toc-item-row"><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></div></li><li><div class="toc-item-row"><a href="#to-besa-agent">To-Be：SA Agent</a></div></li></ol></li><li><div class="toc-item-row"><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序比對-intent">跨模組時序：比對 intent</a></div></li><li><div class="toc-item-row"><a href="#user-flow">User Flow</a></div></li><li><div class="toc-item-row"><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一題">round2.apply：回填一題</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></div></li></ol></nav>
-    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 13 分鐘</span><span>8 章</span><span>更新 2026-10-09</span></p>
+    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><div class="toc-item-row"><a href="#全部流程ascii">全部流程（ASCII）</a></div></li><li><div class="toc-item-row"><button type="button" class="toc-node-toggle" aria-controls="md2html-toc-children-0" aria-expanded="true" aria-label="收合「業務流程 As-Is / To-Be」子目錄" title="收合子目錄">−</button><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a></div><ol id="md2html-toc-children-0"><li><div class="toc-item-row"><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></div></li><li><div class="toc-item-row"><a href="#to-besa-agent">To-Be：SA Agent</a></div></li></ol></li><li><div class="toc-item-row"><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序比對-intent">跨模組時序：比對 intent</a></div></li><li><div class="toc-item-row"><a href="#user-flow">User Flow</a></div></li><li><div class="toc-item-row"><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一題">round2.apply：回填一題</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></div></li></ol></nav>
+    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 18 分鐘</span><span>9 章</span><span>更新 2026-10-09</span></p>
 <p>SA Agent 是本機網頁工具，照 <code>system-analysis</code> skill 的 Discovery 流程分析需求文件，產出分析證據、問題單與 SA 文件。
 服務啟動：執行 <code>sa_start.bat</code>，瀏覽器開 <code>http://127.0.0.1:8770</code>。規格見 <code>docs/spec.md</code>，操作說明見 <code>README.md</code>。</p>
 <p>本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 <code>index.html</code>，和程式碼同一次 commit。</p>
+<h2 id="全部流程ascii">全部流程（ASCII）<a class="hash" href="#全部流程ascii" aria-label="本段連結">#</a></h2>
+<p>這張圖回答：從建專案到交棒下游，每一步由誰做、產出什麼、在哪裡會被擋。第一輪在 LangGraph 內執行，第二輪由網頁直接改檔。</p>
+<pre><code class="language-text"> ┌───────────────────────────────────────────────┐
+ │ 建專案（網頁）                                │
+ │ 名稱／專案目錄／代號／LLM（codex|claude）／來源檔│
+ └──────────────────────┬────────────────────────┘
+                        v
+=================== 第一輪：LangGraph（每步存 checkpoint，可從任一步重跑） ===================
+                        v
+ ┌────────────────────────────────────────────────────────────┐
+ │ 1. entry_gate 入口 Gate                                    │
+ │   intent 不存在 → LLM 起草初稿                             │
+ │   intent 維護頁：逐段勾已確認                              │
+ │     逐段勾選 ............ 一般已確認                       │
+ │     「全部已確認」帶入 ... 存「全選帶入」標記（Gate 照放行）│
+ │     點橘色標籤 .......... 清除標記                         │
+ │   填確認人＋DB 環境（prod/test）；檢查來源檔               │
+ └──────────────────────┬─────────────────────────────────────┘
+                        v
+ ┌────────────────────────────┐
+ │ 2. ingest                  │ 來源快照 → docs/sa/run-N/source/
+ │                            │ evidence 骨架（SRC-DOC/PPT、SRC-DB、SRC-ANS）
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐
+ │ 3. skim 全篇速讀           │ → SA-page-index.md
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐  不跑
+ │ 4. skim_review（人）       ├──────&gt; 結束（可從 checkpoint 重跑）
+ └──────────────────────┬─────┘
+                        │ 跑
+                        v
+ ┌────────────────────────────┐
+ │ 5. classify_batch ⟲ 每批   │ 五分類 FACT／INF／UNK／CON／GAP
+ │                            │ CON.must_resolve_before 由 category 查表
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐
+ │ 6. gap_routing             │ UNK 分流 db／human／defer
+ │                            │ db 題查 SQLite 快照 → resolved＋SRC-DB#
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐
+ │ 7. gen_questions           │ → SA-questions.md（Q-id）
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐  退回＋意見
+ │ 8. questions_review（人）  ├─────────┐
+ │                            │&lt;────────┘ 重新產生
+ └──────────────────────┬─────┘
+                        │ 核可
+                        v
+ ┌────────────────────────────┐
+ │ 9. finalize                │ 問題單 v1（md／html）＋validator
+ └──────────────────────┬─────┘
+                        v
+ ┌────────────────────────────┐
+ │ 10. report（SA 文件）      │ SA-report.md／.html，每次驗證後重產
+ │                            │ 摘要含「intent 確認方式」
+ └──────────────────────┬─────┘
+                        v
+            [可選] 標記已發出 v1 → issued/（v1 之後不得重產）
+                        │
+=================== 第二輪：網頁直接改檔（不進 LangGraph） ===================
+                        v
+ ┌────────────────────────────────────────────────────────────┐
+ │ 回填答案頁                                                 │
+ │   題目：已回答／延後（P0 不可）／仍待問                    │
+ │   衝突：已釐清／仍待問（不可延後）                         │
+ │   「下一個待處理（N）」→ 跳到未處理 P0／衝突／缺內容       │
+ │   存檔前列出改動；已回答／延後 → 仍待問                    │
+ │     標「會記為推翻答案」（material_change_count +1），確認 │
+ └──────────────────────┬─────────────────────────────────────┘
+                        v
+ ┌────────────────────────────────────────────────────────────┐
+ │ round2.run                                                 │
+ │   v2 已發出 → 拒絕，不寫檔                                 │
+ │   回填 evidence → validator → v2（只列仍 open 題）         │
+ │   intent 比對衝突已釐清 → 回寫 intent 決議紀錄             │
+ │   重產 SA 文件                                             │
+ └──────────────────────┬─────────────────────────────────────┘
+                        v
+ ┌────────────────────────────────────────────────────────────┐
+ │ 比對 intent（按鈕，背景跑 LLM）                            │
+ │   輸入：intent 全文＋已回答／延後／已釐清的回覆            │
+ │   intent 快照 → run-N/source/intent/（SRC-INTENT）         │
+ │   候選逐筆決定：                                           │
+ │     確認是衝突 → 新 CON ──────────────┐                    │
+ │     不算衝突（寫理由）→ evidence 不動  │                   │
+ └──────────────────────┬────────────────│───────────────────┘
+                        │                └──&gt; 回到回填頁衝突區釐清
+                        v
+                ┌──────────────┐  是
+                │ 還要補答案？ ├──────&gt; 回到回填答案頁（存檔後要重新比對）
+                └──────┬───────┘
+                       │ 否
+                       v
+        ┌─────────────────────────────────────┐
+        │ 標記已發出 v2？                     │
+        │   答案改過未比對，或候選未決定 → 409│
+        │   發出後回填頁唯讀                  │
+        └──────────────┬──────────────────────┘
+                       v
+                ┌──────────────┐  否
+                │ GATE PASS？  ├──────&gt; P0 仍無答案 → 開 spike（沒有 v3）
+                └──────┬───────┘
+                       │ 是
+                       v
+        交棒：SA/impact → /spec（SD-spec.md）
+</code></pre>
+<p>已知缺口：gap_routing 直接判成 defer 的 UNK 不在 <code>SA-answers.yaml</code>，比對 intent 讀不到。ERP_board 的 UNK-008（互動功能與瀑布流）因此沒有被抓到。</p>
 <h2 id="業務流程-as-is-to-be">業務流程 As-Is / To-Be<a class="hash" href="#業務流程-as-is-to-be" aria-label="本段連結">#</a></h2>
 <p>這張圖回答：導入 SA Agent 之前 SA 怎麼做 Discovery，導入後哪些步驟換成工具做、哪些仍由人決定。</p>
 <h3 id="as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑<a class="hash" href="#as-is在-claude-code-對話裡手動跑" aria-label="本段連結">#</a></h3>
@@ -383,7 +495,7 @@ document.querySelectorAll("pre > code.language-mermaid").forEach(c => {
 mermaid.initialize({ startOnLoad: true });
 </script>
 
-<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-09 21:54</footer></main>
+<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-09 22:18</footer></main>
   </div>
 <script>
 (function () {
