@@ -27,7 +27,7 @@
 </main>
 <div class="savebar">
   <div id="sum" class="note"></div>
-  <div class="actions"><span id="saved" class="muted"></span><button onclick="save()">存檔並重新驗證</button></div>
+  <div class="actions"><span id="saved" class="muted"></span><button id="next-todo" class="secondary" onclick="nextTodo()" hidden></button><button id="save-btn" onclick="save()">存檔並重新驗證</button></div>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -42,13 +42,14 @@ const current = new URLSearchParams(location.search).get("id");
 const ACTIONS = [["answered", "已回答"], ["deferred", "延後"], ["pending", "仍待問"]];
 const PLACEHOLDER = { answered: "需求方的回答（可點上面的選項帶入）", deferred: "延後原因或延到哪個階段", pending: "" };
 const CON_PLACEHOLDER = "以哪一邊為準、理由與誰確認的";
-let QUESTIONS = [], CONFLICTS = [], dirty = false;
+let QUESTIONS = [], CONFLICTS = [], SAVED = {}, dirty = false;
 
 async function load() {
   try {
     const r = await api(`/api/projects/${current}/answers`);
     QUESTIONS = r.questions;
     CONFLICTS = r.conflicts || [];
+    SAVED = r.answers || {};
     $("p-name").textContent = r.project;
     document.title = `回填答案 · ${r.project}`;
     const order = { P0: 0, P1: 1, P2: 2 };
@@ -61,7 +62,7 @@ async function load() {
       + sorted.map((q) => cardHtml(q, r.answers[q.id])).join("");
     if (r.v2_issued) {
       document.querySelectorAll("#qs input, #qs textarea, #qs button.opt").forEach((el) => { el.disabled = true; });
-      document.querySelector(".savebar button").disabled = true;
+      $("save-btn").disabled = true;
     }
     refreshAll();
   } catch (e) { $("qs").innerHTML = `<section><div class="alert">${esc(e.message)}</div></section>`; }
@@ -118,6 +119,38 @@ function collect() {
   return out;
 }
 
+// 和上次存檔比對。推翻的判定照 round2.apply：已回答或延後改回仍待問，material_change_count +1；
+// 現況查證題的人工答案本來就維持 open，改回仍待問不算推翻
+function changes() {
+  const now = collect(), names = Object.fromEntries(ACTIONS), out = [];
+  for (const [id, a] of Object.entries(now)) {
+    const b = SAVED[id] || { action: "pending", answer: "" };
+    if (a.action === b.action && (a.action === "pending" || a.answer.trim() === (b.answer || "").trim())) continue;
+    const con = CONFLICTS.some((c) => c.id === id);
+    const db = QUESTIONS.find((q) => q.id === id)?.resolve_by === "db";
+    const name = (k) => (k === "answered" && con ? "已釐清" : names[k]);
+    const overturn = a.action === "pending" && (b.action === "deferred" || (b.action === "answered" && !db));
+    out.push({ overturn, text: a.action === b.action ? `${id} 修改${con ? "釐清結果" : "內容"}`
+      : `${id} ${name(b.action)} → ${name(a.action)}${overturn ? "（會記為推翻答案）" : ""}` });
+  }
+  return out;
+}
+
+// 待處理：P0 或衝突還在仍待問，或選了已回答／已釐清／延後卻沒填內容
+function todoCards(ans) {
+  return [...document.querySelectorAll(".qcard")].filter((c) => c.classList.contains("todo")
+    || ((c.classList.contains("p0") || c.classList.contains("con")) && ans[c.dataset.id].action === "pending"));
+}
+
+function nextTodo() {
+  const list = todoCards(collect());
+  // 從畫面中線以下找下一張，到底就回第一張
+  const el = list.find((c) => c.getBoundingClientRect().top > window.innerHeight / 2 + 1) || list[0];
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.querySelector("input:not(:disabled)")?.focus({ preventScroll: true });
+}
+
 function refreshAll() {
   const ans = collect();
   let p0 = 0, p0Done = 0, done = 0, missing = 0, conDone = 0;
@@ -138,6 +171,9 @@ function refreshAll() {
     + (CONFLICTS.length ? `；衝突已釐清 ${conDone}／${CONFLICTS.length} 筆` : "")
     + (missing ? `；有 ${missing} 項選了已回答、已釐清或延後但沒填內容` : "");
   $("sum").className = "note" + (p0Done === p0 && conDone === CONFLICTS.length && (p0 || CONFLICTS.length) && !missing ? " ok" : "");
+  const todo = todoCards(ans).length;
+  $("next-todo").hidden = !todo;
+  $("next-todo").textContent = `下一個待處理（${todo}）`;
 }
 
 function markDirty() { dirty = true; $("saved").textContent = "未儲存"; refreshAll(); }
@@ -155,8 +191,14 @@ function resultHtml(r) {
 }
 
 async function save() {
+  const list = changes(), n = list.filter((c) => c.overturn).length;
+  if (list.length && !confirm(`這次存檔會改 ${list.length} 項：\n` + list.map((c) => "・" + c.text).join("\n")
+      + (n ? `\n\n其中 ${n} 項是把已處理的答案改回仍待問，會記為推翻答案（material_change_count +${n}），之後再改回來也不會扣回。` : "")
+      + "\n\n確定存檔？")) return;
   try {
-    const r = await api(`/api/projects/${current}/answers`, { method: "PUT", body: JSON.stringify({ answers: collect() }) });
+    const answers = collect();
+    const r = await api(`/api/projects/${current}/answers`, { method: "PUT", body: JSON.stringify({ answers }) });
+    SAVED = answers;
     dirty = false;
     $("saved").textContent = "已儲存並驗證 " + new Date().toLocaleTimeString();
     const box = $("result");

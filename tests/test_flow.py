@@ -510,6 +510,31 @@ def test_intent_form_roundtrip():
     assert rules.check_intent(im.render(f)) == ["P0 未答：1. [P0] 管理員可否查看 私人案例？"]
 
 
+def test_intent_bulk_confirm():
+    """「全部已確認」帶入的段落要和逐段勾選分開記錄：存檔後還在、Gate 照常放行、SA 文件摘要列出來。"""
+    from app import intent as im, report
+    f = im.IntentForm(
+        title="知識庫", proposer="王小明", date="2026-10-09", status="draft",
+        sections={"問題": im.Section(text="查不到案例", confirmed=True, bulk=True),
+                  "誰受影響": im.Section(text="同事", confirmed=True),
+                  "期望結果": im.Section(text="查得到", confirmed=True),
+                  "約束": im.Section(text="", confirmed=False, bulk=True)},  # 沒勾已確認，bulk 不成立
+        questions=[], questions_confirmed=True, questions_bulk=True, decisions="")
+    md = im.render(f)
+    g = im.parse(md)
+    assert g.sections["問題"].bulk is True and g.sections["誰受影響"].bulk is False
+    assert g.sections["約束"].bulk is False and g.questions_bulk is True
+    assert im.parse(im.render(g)) == g
+    # 全選帶入仍算已確認，Gate 只擋約束未勾
+    assert rules.check_intent(md) == rules.check_intent(md.replace(im.BULK_MARK + "\n", ""))
+    # SA 文件摘要列出全選帶入的段落
+    rows = dict(report.build({}, [], g, {"code": 0}, "知識庫")[0]["rows"])
+    assert rows["intent 確認方式"] == "以「全部已確認」帶入、未逐段勾選：問題、待答問題"
+    g.sections["問題"].bulk = g.questions_bulk = False
+    rows = dict(report.build({}, [], g, {"code": 0}, "知識庫")[0]["rows"])
+    assert rows["intent 確認方式"] == "已確認的段落都逐段勾選"
+
+
 def test_qdoc_check():
     from app import qdoc
     ok = {"id": "Q-001", "priority": "P0", "reversibility": "hard", "question": "要不要擋出貨？",

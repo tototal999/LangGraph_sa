@@ -49,6 +49,9 @@ const EXAMPLES = {
   "約束": "例：第一版不查 EBS 即時資料、不執行任何 SQL；只限台灣廠。",
 };
 let HINTS = {};
+const BULK_TAG = '<button type="button" class="pill wait bulk-tag" onclick="clearBulk(this)" hidden>全選帶入，點此表示已逐段看過</button>';
+let MISS = [];  // 「尚缺」每一項要跳到的欄位
+const isBulk = (c) => c.checked && c.dataset.bulk === "1";
 async function loadIntent() {
   const box = $("intent-form");
   try {
@@ -68,13 +71,13 @@ function intentFormHtml(f) {
   const secs = SECTION_NAMES.map((n, i) => {
     const s = f.sections[n] || { text: "", confirmed: false };
     return `<div class="isec" data-name="${esc(n)}">
-      <div class="isec-head"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""} title="已確認" aria-label="「${esc(n)}」已確認"><label for="is-${i}">${esc(n)}</label></div>
+      <div class="isec-head"><input type="checkbox" class="is-ok" id="is-ok-${i}" ${s.confirmed ? "checked" : ""} ${s.bulk ? 'data-bulk="1"' : ""} title="已確認" aria-label="「${esc(n)}」已確認"><label for="is-${i}">${esc(n)}</label>${BULK_TAG}</div>
       <div class="muted">${esc(HINTS[n] || "")}</div>
       <textarea id="is-${i}" class="is-text" rows="4" placeholder="${esc(EXAMPLES[n])}">${esc(s.text)}</textarea></div>`;
   }).join("");
   return `<div class="note">
       intent 是這個需求的「原始說法」：提出者遇到什麼困難、想要什麼結果、有哪些限制。SA 分析會拿它對照來源文件。<br>
-      每一段：讀過、補齊或修正內容後，勾標題左邊的方框（已確認）；都看過可以勾上方的「全部已確認」。開頭是「&gt;」的句子是從來源文件逐字摘出的原文，可保留、修改或刪除。<br>
+      每一段：讀過、補齊或修正內容後，勾標題左邊的方框（已確認）。用上方「全部已確認」帶入的段落會標「全選帶入」，SA 文件也會列出來；逐段看過後，點該段的橘色標籤即可去掉標記。開頭是「&gt;」的句子是從來源文件逐字摘出的原文，可保留、修改或刪除。<br>
       「問題」和「期望結果」一定要有內容；P0 題目一定要填答案。全部完成，底部會顯示「intent 已可通過 Gate 檢查」。
     </div>
     <div class="igrid">
@@ -87,7 +90,7 @@ function intentFormHtml(f) {
     <div class="check"><input type="checkbox" id="i-all-ok" oninput="setAllConfirmed(this.checked)"><label for="i-all-ok">全部已確認（下列 4 段與待答問題）</label></div>
     ${secs}
     <div class="isec">
-      <div class="isec-head"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""} title="已確認" aria-label="「待答問題」已確認"><span class="lbl">待答問題</span></div>
+      <div class="isec-head"><input type="checkbox" id="iq-ok" ${f.questions_confirmed ? "checked" : ""} ${f.questions_bulk ? 'data-bulk="1"' : ""} title="已確認" aria-label="「待答問題」已確認"><span class="lbl">待答問題</span>${BULK_TAG}</div>
       <div class="muted">P0＝不答就不能動工，且答錯不可逆；其餘標 P1。P0 每題都要填答案，且不可刪除。</div>
       <div id="iq-list" class="qlist">${f.questions.map(qRowHtml).join("")}</div>
       <div class="actions"><button class="secondary small" onclick="addQuestion()">新增題目</button></div>
@@ -109,18 +112,24 @@ function addQuestion() {
 function collectIntent() {
   const sections = {};
   document.querySelectorAll(".isec[data-name]").forEach((el) => {
-    sections[el.dataset.name] = { text: el.querySelector(".is-text").value, confirmed: el.querySelector(".is-ok").checked };
+    const ok = el.querySelector(".is-ok");
+    sections[el.dataset.name] = { text: el.querySelector(".is-text").value, confirmed: ok.checked, bulk: isBulk(ok) };
   });
   return {
     title: $("i-title").value, proposer: $("i-proposer").value, date: $("i-date").value, status: $("i-status").value, sections,
     questions: [...document.querySelectorAll(".qrow")]
       .map((r) => ({ priority: r.querySelector(".q-pri").value, question: r.querySelector(".q-text").value, answer: r.querySelector(".q-ans").value }))
       .filter((q) => q.priority === "P0" || q.question.trim()),  // P0 不可刪，空題目也保留
-    questions_confirmed: $("iq-ok").checked, decisions: $("i-dec").value,
+    questions_confirmed: $("iq-ok").checked, questions_bulk: isBulk($("iq-ok")), decisions: $("i-dec").value,
   };
 }
 function setAllConfirmed(on) {
-  document.querySelectorAll("#intent-form .is-ok, #iq-ok").forEach((c) => { c.checked = on; });
+  // 原本沒勾的才標全選帶入；已逐段勾過的保持逐段
+  document.querySelectorAll("#intent-form .is-ok, #iq-ok").forEach((c) => {
+    if (on && !c.checked) c.dataset.bulk = "1";
+    if (!on) delete c.dataset.bulk;
+    c.checked = on;
+  });
 }
 // 只是填寫提示；放不放行以伺服器端 rules.check_intent 為準
 function checkIntentForm() {
@@ -128,20 +137,36 @@ function checkIntentForm() {
   const boxes = [...document.querySelectorAll("#intent-form .is-ok, #iq-ok")], n = boxes.filter((c) => c.checked).length;
   $("i-all-ok").checked = n === boxes.length;
   $("i-all-ok").indeterminate = n > 0 && n < boxes.length;
-  const f = collectIntent(), miss = [];
-  SECTION_NAMES.forEach((n) => { if (!f.sections[n].confirmed) miss.push(`「${n}」未勾已確認`); });
-  if (!f.questions_confirmed) miss.push("「待答問題」未勾已確認");
-  ["問題", "期望結果"].forEach((n) => { if (!f.sections[n].text.trim()) miss.push(`「${n}」是空的`); });
+  boxes.forEach((c) => { c.closest(".isec-head").querySelector(".bulk-tag").hidden = !isBulk(c); });
+  const f = collectIntent(), miss = [];  // [說明, 要跳到的欄位]
+  const sec = (n) => document.querySelector(`.isec[data-name="${n}"]`);
+  SECTION_NAMES.forEach((n) => { if (!f.sections[n].confirmed) miss.push([`「${n}」未勾已確認`, sec(n).querySelector(".is-ok")]); });
+  if (!f.questions_confirmed) miss.push(["「待答問題」未勾已確認", $("iq-ok")]);
+  ["問題", "期望結果"].forEach((n) => { if (!f.sections[n].text.trim()) miss.push([`「${n}」是空的`, sec(n).querySelector(".is-text")]); });
   document.querySelectorAll(".qrow").forEach((r, i) => {
     const p0 = r.querySelector(".q-pri").value === "P0";
     r.querySelector(".q-del").hidden = p0;  // P0 不可刪除，要刪先判斷是否該降為 P1
-    if (p0 && !r.querySelector(".q-text").value.trim()) miss.push(`第 ${i + 1} 題 P0 題目是空的`);
+    if (p0 && !r.querySelector(".q-text").value.trim()) miss.push([`第 ${i + 1} 題 P0 題目是空的`, r.querySelector(".q-text")]);
     const todo = p0 && !r.querySelector(".q-ans").value.trim();
     r.classList.toggle("todo", !!todo);
-    if (todo) miss.push(`第 ${i + 1} 題 P0 未答`);
+    if (todo) miss.push([`第 ${i + 1} 題 P0 未答`, r.querySelector(".q-ans")]);
   });
-  $("i-missing").textContent = miss.length ? "尚缺：" + miss.join("、") : "intent 已可通過 Gate 檢查";
+  MISS = miss.map((m) => m[1]);
+  $("i-missing").innerHTML = miss.length ? "尚缺：" + miss.map(([t], i) => `<a href="#" data-i="${i}">${esc(t)}</a>`).join("、")
+    : "intent 已可通過 Gate 檢查";
   $("i-missing").classList.toggle("ok", !miss.length);
+}
+$("i-missing").addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-i]");
+  if (!a) return;
+  e.preventDefault();
+  const el = MISS[a.dataset.i];
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.focus({ preventScroll: true });
+});
+function clearBulk(btn) {
+  delete btn.closest(".isec-head").querySelector("input[type=checkbox]").dataset.bulk;
+  dirty = true; $("i-saved").textContent = "未儲存"; checkIntentForm();
 }
 async function saveIntent() {
   const r = await api(`/api/projects/${current}/intent`, { method: "PUT", body: JSON.stringify(collectIntent()) });
@@ -150,7 +175,11 @@ async function saveIntent() {
   return r;
 }
 for (const ev of ["input", "change"]) {
-  document.addEventListener(ev, (e) => { if (e.target.closest("#intent-form")) { dirty = true; $("i-saved").textContent = "未儲存"; checkIntentForm(); } });
+  document.addEventListener(ev, (e) => {
+    if (!e.target.closest("#intent-form")) return;
+    if (e.target.matches(".is-ok, #iq-ok")) delete e.target.dataset.bulk;  // 逐段點過就不算全選帶入
+    dirty = true; $("i-saved").textContent = "未儲存"; checkIntentForm();
+  });
 }
 window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveIntent().catch((err) => alert(err.message)); }

@@ -15,6 +15,8 @@ SECTIONS = [
 ]
 Q_SECTION, Q_HINT = "待答問題", "格式：「1. [P0] 問題」，下一行「   答：答案」。P0＝不答就不能動工且答錯不可逆，其餘標 P1。"
 D_SECTION = "決議紀錄"
+# 已確認但是按「全部已確認」帶入的段落：Gate 照常放行，SA 文件標出來，和逐段勾選分開
+BULK_MARK = "<!-- 全選帶入，未逐段勾選 -->"
 
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _KEEP_COMMENT = "<!-- 已移除"  # 起草時比對不到原文的引用，留給人看，不當填寫說明丟掉
@@ -27,6 +29,7 @@ _ANSWER = re.compile(r"^\s*答\s*[:：]\s*(.*)$")
 class Section(BaseModel):
     text: str
     confirmed: bool
+    bulk: bool = False
 
 
 class Question(BaseModel):
@@ -43,6 +46,7 @@ class IntentForm(BaseModel):
     sections: dict[str, Section]
     questions: list[Question]
     questions_confirmed: bool
+    questions_bulk: bool = False
     decisions: str
 
 
@@ -70,8 +74,13 @@ def parse(md: str) -> IntentForm:
     secs = _split(md)
     title = _TITLE.search(md)
     meta = _META.search(md)
-    sections = {name: Section(text=_strip_comments(secs.get(name, "")),
-                              confirmed=INTENT_PENDING not in secs.get(name, ""))
+    def confirmed(name):
+        return INTENT_PENDING not in secs.get(name, "")
+
+    def bulk(name):
+        return confirmed(name) and BULK_MARK in secs.get(name, "")
+
+    sections = {name: Section(text=_strip_comments(secs.get(name, "")), confirmed=confirmed(name), bulk=bulk(name))
                 for name, _ in SECTIONS}
     questions: list[Question] = []
     for line in _COMMENT.sub("", secs.get(Q_SECTION, "")).splitlines():
@@ -88,16 +97,19 @@ def parse(md: str) -> IntentForm:
         status=meta.group(3).strip() if meta else "draft",
         sections=sections,
         questions=questions,
-        questions_confirmed=INTENT_PENDING not in secs.get(Q_SECTION, ""),
+        questions_confirmed=confirmed(Q_SECTION),
+        questions_bulk=bulk(Q_SECTION),
         decisions=_strip_comments(secs.get(D_SECTION, "")),
     )
 
 
 def render(f: IntentForm) -> str:
-    def block(name: str, hint: str, body: str, confirmed: bool) -> str:
+    def block(name: str, hint: str, body: str, confirmed: bool, bulk: bool = False) -> str:
         lines = [f"## {name}", ""]
         if not confirmed:
             lines.append(INTENT_PENDING)
+        elif bulk:
+            lines.append(BULK_MARK)
         lines.append(f"<!-- {hint} -->")
         if body.strip():
             lines.append(body.strip())
@@ -114,7 +126,7 @@ def render(f: IntentForm) -> str:
     ]
     for name, hint in SECTIONS:
         s = f.sections.get(name) or Section(text="", confirmed=False)
-        parts.append(block(name, hint, s.text, s.confirmed))
-    parts.append(block(Q_SECTION, Q_HINT, qs, f.questions_confirmed))
+        parts.append(block(name, hint, s.text, s.confirmed, s.bulk))
+    parts.append(block(Q_SECTION, Q_HINT, qs, f.questions_confirmed, f.questions_bulk))
     parts.append(f"## {D_SECTION}\n\n<!-- - YYYY-MM-DD 由 <誰> 決定 <什麼> -->\n" + (f.decisions.strip() + "\n" if f.decisions.strip() else ""))
     return "\n".join(parts)
