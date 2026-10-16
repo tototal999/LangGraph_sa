@@ -6,3 +6,5 @@ data/
 .env
 .pytest_tmp/
 my_session.md
+# archify 驗證收據（每次 finalize 重產，不進版控）
+docs/architecture/*-architecture.*.json

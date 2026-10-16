@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "SA Agent 系統架構",
+    "output": "docs/architecture/sa-agent-architecture.html",
+    "locale": "zh-TW",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/tototal999/LangGraph_sa.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "bbef9738fe9a086866346f55b5c3378efac29deb"
+    }
+  },
+  "components": [
+    { "id": "sa_user", "type": "external", "label": "SA", "sublabel": "瀏覽器操作", "pos": [40, 200], "size": [110, 64],
+      "sources": [{ "path": "README.md", "line": 1, "end_line": 5 }] },
+    { "id": "web", "type": "frontend", "label": "網頁介面", "sublabel": "主畫面／intent／回填答案", "pos": [230, 200], "size": [170, 64],
+      "sources": [{ "path": "app/static/index.html" }, { "path": "app/static/intent.html" }, { "path": "app/static/answers.html" }] },
+    { "id": "api", "type": "backend", "label": "main.py", "sublabel": "FastAPI :8770", "pos": [480, 200], "size": [160, 64],
+      "sources": [{ "path": "app/main.py", "line": 26, "end_line": 36 }, { "path": "app/main.py", "line": 324, "end_line": 338 }, { "path": "app/main.py", "line": 376, "end_line": 410 }] },
+    { "id": "graph", "type": "backend", "label": "graph.py", "sublabel": "LangGraph 第一輪 10 節點", "pos": [760, 200], "size": [180, 64],
+      "sources": [{ "path": "app/graph.py", "line": 104, "end_line": 107 }, { "path": "app/graph.py", "line": 570, "end_line": 588 }] },
+    { "id": "llm", "type": "external", "label": "LLM CLI", "sublabel": "claude.exe／codex（llm.py）", "pos": [1060, 200], "size": [170, 64],
+      "sources": [{ "path": "app/llm.py", "line": 57, "end_line": 100 }, { "path": "app/llm.py", "line": 103, "end_line": 140 }] },
+    { "id": "data", "type": "database", "label": "data/", "sublabel": "projects.json／checkpoints.db", "pos": [480, 40], "size": [160, 64],
+      "sources": [{ "path": "app/config.py", "line": 4, "end_line": 6 }, { "path": "app/main.py", "line": 27, "end_line": 30 }] },
+    { "id": "snapshot", "type": "database", "label": "query.py", "sublabel": "EBS SQLite 快照（唯讀）", "pos": [760, 40], "size": [180, 64],
+      "sources": [{ "path": "app/deps.py", "line": 17, "end_line": 29 }, { "path": "app/graph.py", "line": 384, "end_line": 430 }] },
+    { "id": "skill", "type": "external", "label": "system-analysis skill", "sublabel": "SKILL.md／validator", "pos": [1060, 40], "size": [170, 64],
+      "sources": [{ "path": "app/llm.py", "line": 26, "end_line": 31 }, { "path": "app/deps.py", "line": 32, "end_line": 38 }, { "path": "app/config.py", "line": 8 }] },
+    { "id": "round2", "type": "backend", "label": "round2.py／intent_check.py", "sublabel": "第二輪回填・比對 intent", "pos": [470, 380], "size": [180, 64],
+      "sources": [{ "path": "app/round2.py", "line": 124, "end_line": 150 }, { "path": "app/intent_check.py", "line": 85, "end_line": 150 }, { "path": "app/intent_check.py", "line": 152, "end_line": 214 }] },
+    { "id": "workspace", "type": "database", "label": "專案目錄", "sublabel": "intent／docs/sa/run-N（evidence、問題單、SA 文件）", "pos": [470, 560], "size": [470, 64],
+      "sources": [{ "path": "app/graph.py", "line": 172, "end_line": 222 }, { "path": "app/report.py", "line": 221, "end_line": 231 }, { "path": "app/qdoc.py", "line": 121, "end_line": 134 }] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "SA Agent 服務（本機 127.0.0.1）", "wraps": ["web", "api", "graph", "round2"] }
+  ],
+  "connections": [
+    { "id": "user-web", "from": "sa_user", "to": "web", "label": "操作", "variant": "emphasis" },
+    { "id": "web-api", "from": "web", "to": "api", "label": "HTTP JSON", "variant": "emphasis" },
+    { "id": "api-graph", "from": "api", "to": "graph", "label": "背景 stream", "variant": "emphasis" },
+    { "id": "graph-llm", "from": "graph", "to": "llm", "label": "ask(step)" },
+    { "id": "skill-llm", "from": "skill", "to": "llm", "label": "併入 prompt" },
+    { "id": "api-data", "from": "api", "to": "data", "label": "專案／checkpoint" },
+    { "id": "graph-snapshot", "from": "graph", "to": "snapshot", "label": "查證 SQL" },
+    { "id": "api-round2", "from": "api", "to": "round2", "label": "回填／比對" },
+    { "id": "round2-workspace", "from": "round2", "to": "workspace", "label": "答案／evidence" },
+    { "id": "graph-workspace", "from": "graph", "to": "workspace", "label": "快照／evidence" },
+    { "id": "round2-llm", "from": "round2", "to": "llm", "label": "比對 intent", "variant": "dashed", "fromSide": "left", "toSide": "bottom", "via": [[430, 412], [430, 680], [1145, 680]] }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "第一輪（LangGraph）", "items": ["entry_gate → ingest → skim → skim_review → classify_batch → gap_routing → gen_questions → questions_review → finalize → report", "人工決策點用 interrupt 暫停，checkpoint 存在 data/checkpoints.db", "pptx 轉 PNG 走 PowerPoint COM（ingest.render_pptx_png），失敗只影響看圖"] },
+    { "dot": "emerald", "title": "第二輪（網頁直接改檔）", "items": ["round2.run 回填 evidence、重跑 validator、產 v2 問題單", "intent_check 在背景執行緒呼叫 LLM，候選經人確認才寫成 CON", "report.py 產 SA 文件、qdoc.py 產問題單，第一輪由 graph 呼叫、第二輪由 main.py 呼叫"] },
+    { "dot": "amber", "title": "驗證與限制", "items": ["validate-evidence.js 由 deps.run_node 以 node 執行，graph 與 main.py 都會呼叫", "EBS 查證只讀本機 SQLite 快照，不連 Oracle", "LLM 依專案設定選 claude 或 codex，兩者都走本機 CLI"] }
+  ]
+}

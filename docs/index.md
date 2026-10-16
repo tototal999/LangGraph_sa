@@ -5,6 +5,14 @@ SA Agent 是本機網頁工具，照 `system-analysis` skill 的 Discovery 流�
 
 本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 `index.html`，和程式碼同一次 commit。
 
+## 系統架構
+
+架構圖：[architecture/sa-agent-architecture.html](architecture/sa-agent-architecture.html)，用瀏覽器開啟。
+
+SA 從網頁操作，請求進 `main.py` 後分兩條路：第一輪交給 `graph.py` 在背景執行緒跑 LangGraph，checkpoint 存在 `data/checkpoints.db`；第二輪的回填答案與比對 intent 由 `round2.py`／`intent_check.py` 直接改檔，不經過 LangGraph。兩條路都透過 `llm.py` 呼叫本機的 claude.exe 或 codex CLI，prompt 併入 `system-analysis` skill 的 SKILL.md，產出都寫進專案目錄的 `docs/sa/run-N/`。EBS 現況查證只讀本機 SQLite 快照。
+
+圖的來源是 `architecture/sa-agent.architecture.json`，每個元件附程式碼行號。程式架構改了就改 JSON，再用 archify 的 `finalize` 重產 HTML；同目錄的 `*-architecture.*.json` 是驗證收據，不進版控。
+
 ## 全部流程（ASCII）
 
 這張圖回答：從建專案到交棒下游，每一步由誰做、產出什麼、在哪裡會被擋。第一輪在 LangGraph 內執行，第二輪由網頁直接改檔。

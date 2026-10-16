@@ -136,11 +136,15 @@
 <body>
   <header class="topbar"><button type="button" class="toc-btn toc-show" id="tocShow" aria-controls="layout" aria-expanded="false" title="展開目錄" hidden>☰ 目錄</button><span class="doc-title">SA Agent — 流程文件</span><button type="button" class="theme-toggle" id="themeToggle" aria-label="切換為深色模式" title="切換為深色模式">深色</button></header>
   <div class="layout" id="layout">
-    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><div class="toc-item-row"><a href="#全部流程ascii">全部流程（ASCII）</a></div></li><li><div class="toc-item-row"><button type="button" class="toc-node-toggle" aria-controls="md2html-toc-children-0" aria-expanded="true" aria-label="收合「業務流程 As-Is / To-Be」子目錄" title="收合子目錄">−</button><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a></div><ol id="md2html-toc-children-0"><li><div class="toc-item-row"><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></div></li><li><div class="toc-item-row"><a href="#to-besa-agent">To-Be：SA Agent</a></div></li></ol></li><li><div class="toc-item-row"><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序比對-intent">跨模組時序：比對 intent</a></div></li><li><div class="toc-item-row"><a href="#user-flow">User Flow</a></div></li><li><div class="toc-item-row"><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一題">round2.apply：回填一題</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></div></li></ol></nav>
-    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 18 分鐘</span><span>9 章</span><span>更新 2026-10-09</span></p>
+    <nav aria-label="文件目錄"><strong><span>文件目錄 <span class="toc-pos" id="tocPos" aria-live="off"></span></span><button type="button" class="toc-btn" id="tocHide" aria-controls="layout" aria-expanded="true" title="收起目錄">« 收起</button></strong><ol><li><div class="toc-item-row"><a href="#系統架構">系統架構</a></div></li><li><div class="toc-item-row"><a href="#全部流程ascii">全部流程（ASCII）</a></div></li><li><div class="toc-item-row"><button type="button" class="toc-node-toggle" aria-controls="md2html-toc-children-0" aria-expanded="true" aria-label="收合「業務流程 As-Is / To-Be」子目錄" title="收合子目錄">−</button><a href="#業務流程-as-is-to-be">業務流程 As-Is / To-Be</a></div><ol id="md2html-toc-children-0"><li><div class="toc-item-row"><a href="#as-is在-claude-code-對話裡手動跑">As-Is：在 Claude Code 對話裡手動跑</a></div></li><li><div class="toc-item-row"><a href="#to-besa-agent">To-Be：SA Agent</a></div></li></ol></li><li><div class="toc-item-row"><a href="#跨模組時序第一輪langgraph">跨模組時序：第一輪（LangGraph）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序第二輪回填答案">跨模組時序：第二輪（回填答案）</a></div></li><li><div class="toc-item-row"><a href="#跨模組時序比對-intent">跨模組時序：比對 intent</a></div></li><li><div class="toc-item-row"><a href="#user-flow">User Flow</a></div></li><li><div class="toc-item-row"><a href="#分析證據的條目關係er">分析證據的條目關係（ER）</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一題">round2.apply：回填一題</a></div></li><li><div class="toc-item-row"><a href="#round2apply回填一筆衝突">round2.apply：回填一筆衝突</a></div></li></ol></nav>
+    <main><h1 id="sa-agent-流程文件">SA Agent — 流程文件</h1><p class="doc-meta"><span>約 19 分鐘</span><span>10 章</span><span>更新 2026-10-16</span></p>
 <p>SA Agent 是本機網頁工具，照 <code>system-analysis</code> skill 的 Discovery 流程分析需求文件，產出分析證據、問題單與 SA 文件。
 服務啟動：執行 <code>sa_start.bat</code>，瀏覽器開 <code>http://127.0.0.1:8770</code>。規格見 <code>docs/spec.md</code>，操作說明見 <code>README.md</code>。</p>
 <p>本檔是流程圖的唯一來源；改了流程就改這裡，再用 md2html 重產 <code>index.html</code>，和程式碼同一次 commit。</p>
+<h2 id="系統架構">系統架構<a class="hash" href="#系統架構" aria-label="本段連結">#</a></h2>
+<p>架構圖：<a href="architecture/sa-agent-architecture.html">architecture/sa-agent-architecture.html</a>，用瀏覽器開啟。</p>
+<p>SA 從網頁操作，請求進 <code>main.py</code> 後分兩條路：第一輪交給 <code>graph.py</code> 在背景執行緒跑 LangGraph，checkpoint 存在 <code>data/checkpoints.db</code>；第二輪的回填答案與比對 intent 由 <code>round2.py</code>／<code>intent_check.py</code> 直接改檔，不經過 LangGraph。兩條路都透過 <code>llm.py</code> 呼叫本機的 claude.exe 或 codex CLI，prompt 併入 <code>system-analysis</code> skill 的 SKILL.md，產出都寫進專案目錄的 <code>docs/sa/run-N/</code>。EBS 現況查證只讀本機 SQLite 快照。</p>
+<p>圖的來源是 <code>architecture/sa-agent.architecture.json</code>，每個元件附程式碼行號。程式架構改了就改 JSON，再用 archify 的 <code>finalize</code> 重產 HTML；同目錄的 <code>*-architecture.*.json</code> 是驗證收據，不進版控。</p>
 <h2 id="全部流程ascii">全部流程（ASCII）<a class="hash" href="#全部流程ascii" aria-label="本段連結">#</a></h2>
 <p>這張圖回答：從建專案到交棒下游，每一步由誰做、產出什麼、在哪裡會被擋。第一輪在 LangGraph 內執行，第二輪由網頁直接改檔。</p>
 <pre><code class="language-text"> ┌───────────────────────────────────────────────┐
@@ -495,7 +499,7 @@ document.querySelectorAll("pre > code.language-mermaid").forEach(c => {
 mermaid.initialize({ startOnLoad: true });
 </script>
 
-<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-09 22:18</footer></main>
+<footer class="doc-foot">原始檔 <code>index.md</code> · 產生於 2026-10-16 15:58</footer></main>
   </div>
 <script>
 (function () {
