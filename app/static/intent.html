@@ -52,6 +52,7 @@ let HINTS = {};
 const BULK_TAG = '<button type="button" class="pill wait bulk-tag" onclick="clearBulk(this)" hidden>全選帶入，點此表示已逐段看過</button>';
 let MISS = [];  // 「尚缺」每一項要跳到的欄位
 const isBulk = (c) => c.checked && c.dataset.bulk === "1";
+const confirmBoxes = () => [...document.querySelectorAll("#intent-form .is-ok, #iq-ok")];  // 4 段＋待答問題的已確認方框
 async function loadIntent() {
   const box = $("intent-form");
   try {
@@ -125,7 +126,7 @@ function collectIntent() {
 }
 function setAllConfirmed(on) {
   // 原本沒勾的才標全選帶入；已逐段勾過的保持逐段
-  document.querySelectorAll("#intent-form .is-ok, #iq-ok").forEach((c) => {
+  confirmBoxes().forEach((c) => {
     if (on && !c.checked) c.dataset.bulk = "1";
     if (!on) delete c.dataset.bulk;
     c.checked = on;
@@ -134,7 +135,7 @@ function setAllConfirmed(on) {
 // 只是填寫提示；放不放行以伺服器端 rules.check_intent 為準
 function checkIntentForm() {
   if (!$("i-title")) return;
-  const boxes = [...document.querySelectorAll("#intent-form .is-ok, #iq-ok")], n = boxes.filter((c) => c.checked).length;
+  const boxes = confirmBoxes(), n = boxes.filter((c) => c.checked).length;
   $("i-all-ok").checked = n === boxes.length;
   $("i-all-ok").indeterminate = n > 0 && n < boxes.length;
   boxes.forEach((c) => { c.closest(".isec-head").querySelector(".bulk-tag").hidden = !isBulk(c); });

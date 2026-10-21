@@ -306,12 +306,18 @@ def _finished_state(tid: str) -> dict:
 def get_answers(tid: str):
     v = _finished_state(tid)
     attempt = Path(v["attempt_dir"])
-    units = {u["id"]: u for u in _evidence(v).get("unknowns", [])}
-    qs = [{**q, "resolve_by": units.get(q.get("unknown_id"), {}).get("resolve_by"),
-           "status": units.get(q.get("unknown_id"), {}).get("status")} for q in round2.load_questions(attempt)]
+    ev = _evidence(v)
+    units = {u["id"]: u for u in ev.get("unknowns", [])}
+
+    qs = []
+    for q in round2.load_questions(attempt):
+        u = units.get(q.get("unknown_id"), {})
+        qs.append({**q, "resolve_by": u.get("resolve_by"), "status": u.get("status"),
+                   "overturnable": round2.overturnable(u, q["id"])})
     cons = [{"id": c["id"], "description": c.get("description", ""), "category": c.get("category"),
              "source_refs": [r for r in c.get("source_refs", []) if not r.startswith("SRC-ANS#")],
-             "status": c.get("status")} for c in round2.load_conflicts(_evidence(v))]
+             "status": c.get("status"), "overturnable": round2.overturnable(c, c["id"])}
+            for c in round2.load_conflicts(ev)]
     return {"project": v.get("project_name") or v.get("code"), "questions": qs, "conflicts": cons,
             "answers": round2.load_answers(attempt), "result": round2.load_result(attempt),
             "v2_issued": qdoc.is_issued(v["run_dir"], 2), "intent_check": _check_status(tid, attempt)}
@@ -329,8 +335,7 @@ def put_answers(tid: str, req: Answers):
                             req.answers, lambda path: run_validator(SimpleNamespace(run_node=run_node), path))
         if result["ok"]:
             intent_check.sync_decisions(Path(v["attempt_dir"], "SA-evidence.yaml"), _intent_path(tid))
-            result["report"] = report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"],
-                                            _intent_path(tid), result["validator"])
+            result["report"] = _write_report(tid, v, result["validator"])
     if not result["ok"]:
         raise HTTPException(400, "；".join(result["errors"]))
     return result
@@ -341,8 +346,14 @@ def regen_report(tid: str):
     """重產 SA 文件：evidence 被直接修改後用；validator 重跑，以檔案現況為準。"""
     with _lock:
         v = _finished_state(tid)
+        return _write_report(tid, v)
+
+
+def _write_report(tid: str, v: dict, validator: Optional[dict] = None) -> dict:
+    """重產 SA 文件；沒給 validator 結果就以 evidence 檔現況重跑。呼叫端要持有 _lock。"""
+    if validator is None:
         validator = run_validator(SimpleNamespace(run_node=run_node), str(Path(v["attempt_dir"], "SA-evidence.yaml")))
-        return report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"], _intent_path(tid), validator)
+    return report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"], _intent_path(tid), validator)
 
 
 @app.post("/api/projects/{tid}/issue/{round_}")
@@ -362,9 +373,11 @@ def issue(tid: str, round_: int):
 
 # ---------- 第二輪：答案比對 intent ----------
 def _check_status(tid: str, attempt: Path) -> dict:
-    return {**(intent_check.load(attempt) or {"candidates": []}),
+    data = intent_check.load(attempt)
+    return {**(data or {"candidates": []}),
             "run": _checks.get(tid, {"running": False, "error": None}),
-            "v2_blocker": intent_check.v2_blocker(attempt)}
+            "v2_blocker": intent_check.v2_blocker(attempt, data),
+            "categories": rules.CATEGORIES}
 
 
 @app.get("/api/projects/{tid}/intent-check")
@@ -401,7 +414,7 @@ def start_intent_check(tid: str):
             _checks[tid]["running"] = False
 
     threading.Thread(target=work, daemon=True).start()
-    return {"ok": True}
+    return _check_status(tid, attempt)
 
 
 class Decisions(BaseModel):
@@ -413,14 +426,11 @@ def decide_intent_check(tid: str, req: Decisions):
     """逐筆決定候選；確認的寫成 CON，重跑 validator、重產 SA 文件。"""
     with _lock:
         v = _finished_state(tid)
-        if qdoc.is_issued(v["run_dir"], 2):
-            raise HTTPException(409, "v2 問題單已發出，第二輪已結束")
-        r = intent_check.decide(Path(v["attempt_dir"]), req.decisions)
+        r = intent_check.decide(Path(v["attempt_dir"]), v["run_dir"], req.decisions)
         if not r["ok"]:
             raise HTTPException(400, "；".join(r["errors"]))
-        validator = run_validator(SimpleNamespace(run_node=run_node), str(Path(v["attempt_dir"], "SA-evidence.yaml")))
-        r["report"] = report.write(v["run_dir"], v["attempt_dir"], v.get("project_name") or v["code"], _intent_path(tid), validator)
-        r["validator"] = validator
+        if r["added"]:  # 全部「不算衝突」時 evidence 沒變，不必重跑 validator、重產 SA 文件
+            r["report"] = _write_report(tid, v)
     return r
 
 

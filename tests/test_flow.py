@@ -345,10 +345,10 @@ def test_intent_check(ws):
     # 不算衝突要寫理由；有錯時什麼都不寫
     before = ev_path.read_text(encoding="utf-8")
     D = ic.Decision
-    r = ic.decide(attempt, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason=" ")})
+    r = ic.decide(attempt, run_dir, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason=" ")})
     assert r["ok"] is False and "IC-002" in r["errors"][0] and ev_path.read_text(encoding="utf-8") == before
 
-    r = ic.decide(attempt, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason="只是措辭")})
+    r = ic.decide(attempt, run_dir, {"IC-001": D(decision="confirmed"), "IC-002": D(decision="dismissed", reason="只是措辭")})
     assert r["ok"] is True and r["added"] == ["CON-002"]
     con = next(c for c in load_ev()["conflicts"] if c["id"] == "CON-002")
     assert con["status"] == "open" and con["category"] == "integration_mode"
@@ -359,7 +359,7 @@ def test_intent_check(ws):
     assert validate(str(ev_path))["code"] == 2  # 新 CON 擋 GATE
     assert ic.v2_blocker(attempt) is None
     # 已決定的不能再改
-    assert ic.decide(attempt, {"IC-002": D(decision="confirmed")})["ok"] is False
+    assert ic.decide(attempt, run_dir, {"IC-002": D(decision="confirmed")})["ok"] is False
 
     # 再比對一次：同段落＋同答案的候選不重複出現
     res2 = ic.run(attempt, run_dir, ws, intent, CheckLLM())
@@ -393,8 +393,10 @@ def test_round2_edge_cases(tmp_path):
     ev = {"unknowns": [{"id": "UNK-009", "resolve_by": "db", "status": "deferred", "resolution": "延後：下期",
                         "source_refs": ["SRC-ANS#Q-009"]}], "conflicts": []}
     q9 = [{"id": "Q-009", "unknown_id": "UNK-009", "priority": "P1"}]
+    assert round2.overturnable(ev["unknowns"][0], "Q-009")  # 延後過的改回待問算推翻
     round2.apply(ev, q9, {"Q-009": A(action="answered", answer="有")})
     assert ev["unknowns"][0]["status"] == "open" and round2.remaining(q9, ev) == q9
+    assert not round2.overturnable(ev["unknowns"][0], "Q-009")  # 現況查證題的人工答案維持 open，不算
 
     # 有未解題目產了 v2 → 之後全部處理完 → 過時的 v2 要刪掉，不能被發出
     run_dir, attempt = tmp_path / "run-1", tmp_path / "run-1" / "attempt-1"

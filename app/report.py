@@ -59,7 +59,7 @@ def build(evidence: dict, questions: list[dict], intent: Optional[intent_md.Inte
         ("產出日期", date.today().isoformat()),
     ]}]
     if intent:
-        bulk = [n for n, s in intent.sections.items() if s.bulk] + (["待答問題"] if intent.questions_bulk else [])
+        bulk = [n for n, s in intent.sections.items() if s.bulk] + ([intent_md.Q_SECTION] if intent.questions_bulk else [])
         secs[0]["rows"].append(("intent 確認方式", f"以「全部已確認」帶入、未逐段勾選：{'、'.join(bulk)}" if bulk
                                 else "已確認的段落都逐段勾選"))
 

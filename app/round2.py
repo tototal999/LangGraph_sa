@@ -42,8 +42,12 @@ def load_answers(attempt_dir: Path) -> dict[str, dict]:
 def load_conflicts(evidence: dict) -> list[dict]:
     """回填頁處理的衝突：must_resolve_before 非空（會擋 GATE）的；已釐清的也列，才能改回待問。
     intent 比對產生的衝突即使不擋 GATE 也列，否則沒有地方釐清。"""
-    return [c for c in evidence.get("conflicts", [])
-            if c.get("must_resolve_before") or any(r.startswith("SRC-INTENT#") for r in c.get("source_refs") or [])]
+    return [c for c in evidence.get("conflicts", []) if c.get("must_resolve_before") or from_intent(c)]
+
+
+def from_intent(conflict: dict) -> bool:
+    """intent 比對（intent_check）產生的衝突：來源含 SRC-INTENT#。"""
+    return any(r.startswith("SRC-INTENT#") for r in conflict.get("source_refs") or [])
 
 
 def validate_answers(questions: list[dict], conflicts: list[dict], answers: dict[str, Answer]) -> list[str]:
@@ -94,9 +98,9 @@ def apply(evidence: dict, questions: list[dict], answers: dict[str, Answer]) -> 
             if ref not in refs:
                 refs.append(ref)
         elif ref in refs:  # 之前由答案處理過，現在改回待問＝答案失效
-            refs.remove(ref)
-            if u.get("resolution") is not None and u.get("status") != "open":
+            if overturnable(u, q["id"]):
                 prov["material_change_count"] = prov.get("material_change_count", 0) + 1
+            refs.remove(ref)
             u["status"], u["resolution"] = "open", None
     for c in load_conflicts(evidence):
         ref = f"SRC-ANS#{c['id']}"
@@ -107,12 +111,18 @@ def apply(evidence: dict, questions: list[dict], answers: dict[str, Answer]) -> 
             if ref not in refs:
                 refs.append(ref)
         elif ref in refs:  # 之前釐清過，現在改回待問＝推翻
-            refs.remove(ref)
-            if c.get("status") != "open":
+            if overturnable(c, c["id"]):
                 prov["material_change_count"] = prov.get("material_change_count", 0) + 1
+            refs.remove(ref)
             c["status"], c["resolution"] = "open", None
     prov["round"] = 2
     return evidence
+
+
+def overturnable(item: dict, item_id: str) -> bool:
+    """這筆 unknown／衝突現在改回仍待問，會不會算推翻答案（material_change_count +1）。
+    回填頁存檔前的確認也用這個判定，前端不另外實作。"""
+    return f"SRC-ANS#{item_id}" in (item.get("source_refs") or []) and item.get("status") != "open"         and item.get("resolution") is not None
 
 
 def remaining(questions: list[dict], evidence: dict) -> list[dict]:

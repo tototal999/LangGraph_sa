@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from . import intent as intent_md
 from . import qdoc, round2, rules
+from .graph import _dump_yaml
 from .schemas import Category, IntentCheckOut
 
 SECTIONS = [n for n, _ in intent_md.SECTIONS] + [intent_md.Q_SECTION, intent_md.D_SECTION]
@@ -41,7 +42,7 @@ def load(attempt) -> Optional[dict]:
 
 
 def _save(attempt, data: dict) -> None:
-    _path(attempt).write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=1000), encoding="utf-8")
+    _path(attempt).write_text(_dump_yaml(data), encoding="utf-8")
 
 
 def _load_ev(attempt) -> dict:
@@ -49,8 +50,7 @@ def _load_ev(attempt) -> dict:
 
 
 def _write_ev(attempt, ev: dict) -> None:
-    (Path(attempt) / "SA-evidence.yaml").write_text(
-        yaml.safe_dump(ev, allow_unicode=True, sort_keys=False, width=1000), encoding="utf-8")
+    (Path(attempt) / "SA-evidence.yaml").write_text(_dump_yaml(ev), encoding="utf-8")
 
 
 def _answers_sha(attempt) -> Optional[str]:
@@ -58,18 +58,10 @@ def _answers_sha(attempt) -> Optional[str]:
     return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
 
 
-def _from_intent(c: dict) -> bool:
-    return any(r.startswith("SRC-INTENT#") for r in c.get("source_refs") or [])
-
-
-def _one_line(s: str) -> str:
-    return " ".join((s or "").split())
-
-
 def _answered(attempt, ev: dict) -> dict[str, dict]:
     """要拿去比對的回覆：已回答、延後的題目，與已釐清的衝突（intent 比對產生的衝突除外，否則會拿 intent 比 intent）。"""
     qs = {q["id"]: q for q in round2.load_questions(Path(attempt))}
-    cons = {c["id"]: c for c in ev.get("conflicts", []) if not _from_intent(c)}
+    cons = {c["id"]: c for c in ev.get("conflicts", []) if not round2.from_intent(c)}
     out = {}
     for aid, a in round2.load_answers(Path(attempt)).items():
         if a.get("action") not in ("answered", "deferred") or not (a.get("answer") or "").strip():
@@ -137,8 +129,9 @@ def save(attempt, run_dir, ws, intent_path: Path, ctx: dict, out: IntentCheckOut
     snap.write_bytes(ctx["intent_raw"])
     ev = _load_ev(attempt)
     src = {"id": "SRC-INTENT", "file": str(intent_path), "snapshot": snap.relative_to(ws).as_posix()}
-    ev["sources"] = [s for s in ev.get("sources", []) if s.get("id") != "SRC-INTENT"] + [src]
-    _write_ev(attempt, ev)
+    if src not in ev.get("sources", []):
+        ev["sources"] = [s for s in ev.get("sources", []) if s.get("id") != "SRC-INTENT"] + [src]
+        _write_ev(attempt, ev)
     data.update(answers_sha=ctx["sha"], checked_at=datetime.now().isoformat(timespec="seconds"))
     _save(attempt, data)
     return data
@@ -149,8 +142,10 @@ def run(attempt, run_dir, ws, intent_path: Path, llm) -> dict:
     return save(attempt, run_dir, ws, intent_path, ctx, llm.ask("intent_check", ctx["user"], IntentCheckOut))
 
 
-def decide(attempt, decisions: dict[str, Decision]) -> dict:
+def decide(attempt, run_dir, decisions: dict[str, Decision]) -> dict:
     """逐筆決定候選；確認的寫成 CON。有任何錯誤就什麼都不寫。"""
+    if qdoc.is_issued(run_dir, 2):
+        return {"ok": False, "errors": ["v2 問題單已發出，第二輪已結束"]}
     data = load(attempt)
     if not data:
         return {"ok": False, "errors": ["還沒比對 intent"]}
@@ -191,8 +186,8 @@ def decide(attempt, decisions: dict[str, Decision]) -> dict:
 def sync_decisions(evidence_path, intent_path: Path) -> bool:
     """intent 比對產生的 CON：已釐清的在決議紀錄留一行，改回待問或裁決改了就換掉舊行。回傳有沒有改檔。"""
     ev = yaml.safe_load(Path(evidence_path).read_text(encoding="utf-8")) or {}
-    want = {c["id"]: _one_line(c.get("resolution")) for c in ev.get("conflicts", [])
-            if _from_intent(c) and c.get("status") == "resolved"}
+    want = {c["id"]: intent_md._one_line(c.get("resolution") or "") for c in ev.get("conflicts", [])
+            if round2.from_intent(c) and c.get("status") == "resolved"}
     if not intent_path.exists():
         return False
     form = intent_md.parse(intent_path.read_text(encoding="utf-8-sig"))
@@ -213,12 +208,12 @@ def sync_decisions(evidence_path, intent_path: Path) -> bool:
     return True
 
 
-def v2_blocker(attempt) -> Optional[str]:
-    """不能發 v2 的原因；可以發就回 None。"""
+def v2_blocker(attempt, data: Optional[dict] = None) -> Optional[str]:
+    """不能發 v2 的原因；可以發就回 None。data 是呼叫端已載入的 SA-intent-check.yaml，沒給就自己讀。"""
     sha = _answers_sha(attempt)
     if sha is None:
         return None
-    data = load(attempt)
+    data = data if data is not None else load(attempt)
     if not data or data.get("answers_sha") != sha:
         return "答案存檔後還沒比對 intent，先按「比對 intent」"
     n = sum(1 for c in data["candidates"] if not c["decision"])

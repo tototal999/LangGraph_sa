@@ -43,8 +43,6 @@ const ACTIONS = [["answered", "已回答"], ["deferred", "延後"], ["pending", 
 const PLACEHOLDER = { answered: "需求方的回答（可點上面的選項帶入）", deferred: "延後原因或延到哪個階段", pending: "" };
 const CON_PLACEHOLDER = "以哪一邊為準、理由與誰確認的";
 let QUESTIONS = [], CONFLICTS = [], SAVED = {}, dirty = false, V2_ISSUED = false, polling = null;
-const CATEGORIES = ["data_ownership", "transaction_boundary", "multi_org", "integration_mode", "idempotency",
-  "compensation", "data_migration", "security", "audit", "ui"];
 
 async function load() {
   try {
@@ -123,17 +121,16 @@ function collect() {
   return out;
 }
 
-// 和上次存檔比對。推翻的判定照 round2.apply：已回答或延後改回仍待問，material_change_count +1；
-// 現況查證題的人工答案本來就維持 open，改回仍待問不算推翻
+// 和上次存檔比對。會不會算推翻由後端 round2.overturnable 判定（overturnable 欄位），這裡不另外實作
 function changes() {
   const now = collect(), names = Object.fromEntries(ACTIONS), out = [];
   for (const [id, a] of Object.entries(now)) {
     const b = SAVED[id] || { action: "pending", answer: "" };
     if (a.action === b.action && (a.action === "pending" || a.answer.trim() === (b.answer || "").trim())) continue;
     const con = CONFLICTS.some((c) => c.id === id);
-    const db = QUESTIONS.find((q) => q.id === id)?.resolve_by === "db";
+    const item = (con ? CONFLICTS : QUESTIONS).find((x) => x.id === id);
     const name = (k) => (k === "answered" && con ? "已釐清" : names[k]);
-    const overturn = a.action === "pending" && (b.action === "deferred" || (b.action === "answered" && !db));
+    const overturn = a.action === "pending" && !!item?.overturnable;
     out.push({ overturn, text: a.action === b.action ? `${id} 修改${con ? "釐清結果" : "內容"}`
       : `${id} ${name(b.action)} → ${name(a.action)}${overturn ? "（會記為推翻答案）" : ""}` });
   }
@@ -206,12 +203,12 @@ function icheckHtml(s) {
       每筆選「確認是衝突」或「不算衝突」（要寫理由）。確認的會加進上方衝突區，在本頁釐清；釐清結果會回寫 intent 的決議紀錄。</div>
     <div>${state}</div>
     ${s.v2_blocker ? `<div class="note warn">v2 還不能發出：${esc(s.v2_blocker)}</div>` : ""}
-    ${cands.map(icardHtml).join("")}
+    ${cands.map((c) => icardHtml(c, s.categories || [])).join("")}
     ${open.length ? `<div class="actions"><button onclick="decideCheck()" ${V2_ISSUED ? "disabled" : ""}>送出 ${open.length} 筆決定</button></div>` : ""}
   </section>`;
 }
 
-function icardHtml(c) {
+function icardHtml(c, categories) {
   const head = `<div class="status-head"><span class="mono muted">${esc(c.id)}</span><span class="pill">${esc(c.intent_section)}</span>
     <span class="mono muted push">${esc(c.answer_id)}</span></div>
     <div class="muted">intent：「${esc(c.intent_quote)}」</div>
@@ -223,7 +220,7 @@ function icardHtml(c) {
     <div class="actions seg">
       <label class="segopt"><input type="radio" name="ic-${esc(c.id)}" value="confirmed">確認是衝突</label>
       <label class="segopt"><input type="radio" name="ic-${esc(c.id)}" value="dismissed">不算衝突</label>
-      <select class="ic-cat" aria-label="category">${CATEGORIES.map((k) => `<option ${k === c.category ? "selected" : ""}>${k}</option>`).join("")}</select>
+      <select class="ic-cat" aria-label="category">${categories.map((k) => `<option ${k === c.category ? "selected" : ""}>${k}</option>`).join("")}</select>
     </div>
     <textarea class="ic-reason" rows="2" placeholder="不算衝突的理由" aria-label="不算衝突的理由"></textarea>
   </div>`;
@@ -248,8 +245,7 @@ function pollCheck() {
 async function startCheck() {
   if (dirty) return alert("答案還沒存檔；比對用的是已存檔的答案，請先存檔並重新驗證");
   try {
-    await api(`/api/projects/${current}/intent-check`, { method: "POST" });
-    renderCheck(await api(`/api/projects/${current}/intent-check`));
+    renderCheck(await api(`/api/projects/${current}/intent-check`, { method: "POST" }));
     pollCheck();
   } catch (e) { alert(e.message); }
 }
@@ -275,14 +271,10 @@ async function save() {
       + (n ? `\n\n其中 ${n} 項是把已處理的答案改回仍待問，會記為推翻答案（material_change_count +${n}），之後再改回來也不會扣回。` : "")
       + "\n\n確定存檔？")) return;
   try {
-    const answers = collect();
-    const r = await api(`/api/projects/${current}/answers`, { method: "PUT", body: JSON.stringify({ answers }) });
-    SAVED = answers;
+    await api(`/api/projects/${current}/answers`, { method: "PUT", body: JSON.stringify({ answers: collect() }) });
     dirty = false;
+    await load();  // 重新載入：上次存檔的答案、推翻判定、驗證結果與比對 intent 狀態都以伺服器為準
     $("saved").textContent = "已儲存並驗證 " + new Date().toLocaleTimeString();
-    const box = $("result");
-    if (box) box.outerHTML = resultHtml(r); else $("qs").insertAdjacentHTML("afterbegin", resultHtml(r));
-    renderCheck(await api(`/api/projects/${current}/intent-check`));  // 答案改了，v2 要重新比對
     $("result").scrollIntoView({ behavior: "smooth" });
   } catch (e) { alert(e.message); }
 }
